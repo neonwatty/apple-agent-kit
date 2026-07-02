@@ -56,6 +56,8 @@ python3 scripts/aak.py assert-xcresult \
 
 The assertion output is intentionally small: pass/fail status, sanitized counts, expected-test presence, and errors. Keep raw bundle internals private unless a private adapter explicitly allowlists the bundle artifact.
 
+Expected tests can use exact method names or full XCTest identifiers. The matcher accepts exact path-component matches from `xcresulttool` fields such as `name`, `nodeIdentifier`, and `nodeIdentifierURL`, but it should not accept superstrings.
+
 For local Xcode readiness, prefer:
 
 ```bash

@@ -1549,17 +1549,32 @@ def normalize_xcresult_test_identifier(value: str) -> str:
     return value
 
 
+def xcresult_identifier_tokens(value: str) -> list[str]:
+    normalized = normalize_xcresult_test_identifier(value)
+    return [
+        normalize_xcresult_test_identifier(token)
+        for token in re.split(r"[/.\s\[\]():]+", normalized)
+        if token
+    ]
+
+
+def has_contiguous_token_sequence(needle: list[str], haystack: list[str]) -> bool:
+    if not needle or len(needle) > len(haystack):
+        return False
+    for index in range(0, len(haystack) - len(needle) + 1):
+        if haystack[index:index + len(needle)] == needle:
+            return True
+    return False
+
+
 def xcresult_test_name_matches(expected: str, value: str) -> bool:
     normalized_expected = normalize_xcresult_test_identifier(expected)
     normalized_value = normalize_xcresult_test_identifier(value)
     if normalized_value == normalized_expected:
         return True
-    tokens = [
-        normalize_xcresult_test_identifier(token)
-        for token in re.split(r"[/.\s\[\]():]+", normalized_value)
-        if token
-    ]
-    return normalized_expected in tokens
+    expected_tokens = xcresult_identifier_tokens(normalized_expected)
+    value_tokens = xcresult_identifier_tokens(normalized_value)
+    return has_contiguous_token_sequence(expected_tokens, value_tokens)
 
 
 def json_string_values(value: Any) -> list[str]:

@@ -1,0 +1,57 @@
+{
+  "devices": [
+    {
+      "architecture": "arm64",
+      "modelName": "Example Simulator",
+      "platform": "iOS Simulator"
+    }
+  ],
+  "testNodes": [
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "duration": "1s",
+                  "durationInSeconds": 1.23,
+                  "name": "testFixtureViewAppears()",
+                  "nodeIdentifier": "FixtureUITests/testFixtureViewAppears()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/FixtureApp/FixtureUITests/FixtureUITests/testFixtureViewAppears",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "1s",
+                  "durationInSeconds": 0.98,
+                  "name": "testFixtureButtonUpdatesLabel()",
+                  "nodeIdentifier": "FixtureUITests/testFixtureButtonUpdatesLabel()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/FixtureApp/FixtureUITests/FixtureUITests/testFixtureButtonUpdatesLabel",
+                  "nodeType": "Test Case",
+                  "result": "Passed"
+                }
+              ],
+              "name": "FixtureUITests",
+              "nodeIdentifierURL": "test://com.apple.xcode/FixtureApp/FixtureUITests/FixtureUITests",
+              "nodeType": "Test Suite",
+              "result": "Passed"
+            }
+          ],
+          "name": "FixtureUITests",
+          "nodeIdentifierURL": "test://com.apple.xcode/FixtureApp/FixtureUITests",
+          "nodeType": "UI test bundle",
+          "result": "Passed"
+        }
+      ],
+      "name": "FixtureApp",
+      "nodeType": "Test Plan",
+      "result": "Passed"
+    }
+  ],
+  "testPlanConfigurations": [
+    {
+      "configurationName": "Test Scheme Action"
+    }
+  ]
+}

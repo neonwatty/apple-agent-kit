@@ -80,6 +80,8 @@ python3 path/to/apple-agent-kit/scripts/aak.py assert-xcresult \
 
 This catches the false-positive case where `xcodebuild` exits successfully but the intended UI smoke method did not execute.
 
+Use the exact XCTest method name or full XCTest identifier that the private smoke command runs. AAK matches exact `xcresulttool` path components from fields such as `name`, `nodeIdentifier`, and `nodeIdentifierURL`; it should not rely on loose substring matching.
+
 Before dispatching the workflow, verify the configured simulator destination without booting or touching devices:
 
 ```bash

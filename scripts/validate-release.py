@@ -46,6 +46,7 @@ REQUIRED_FILES = [
     "templates/fixture-ui-smoke.receipt.example.json",
     "templates/ios-simulator-fixture-ui-smoke.receipt.example.json",
     "templates/xcresult-summary.example.json",
+    "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
     "templates/github-actions/macos-fixture-ui-smoke.yml",
     "templates/github-actions/manual-remote-pr-session.yml",
@@ -224,6 +225,19 @@ def check_cli() -> None:
         "--require-success",
         "--json",
     ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "assert-xcresult",
+        "--summary-json",
+        "templates/xcresult-tests.example.json",
+        "--expect-test",
+        "testFixtureViewAppears",
+        "--expect-test",
+        "FixtureUITests/FixtureUITests/testFixtureButtonUpdatesLabel",
+        "--require-success",
+        "--json",
+    ])
     missing_test = subprocess.run(
         [
             "python3",
@@ -278,6 +292,44 @@ def check_cli() -> None:
         )
     if superstring_test.returncode == 0:
         fail("assert-xcresult must not match expected tests by superstring")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as full_id_superstring_summary:
+        json.dump(
+            {
+                "result": "Passed",
+                "failedTests": 0,
+                "passedTests": 1,
+                "tests": [
+                    {
+                        "nodeIdentifierURL": (
+                            "test://com.apple.xcode/FixtureApp/FixtureUITests/"
+                            "FixtureUITests/testFixtureViewAppearsInCompactMode"
+                        ),
+                        "result": "Passed",
+                    }
+                ],
+            },
+            full_id_superstring_summary,
+        )
+        full_id_superstring_summary.flush()
+        full_id_superstring_test = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "assert-xcresult",
+                "--summary-json",
+                full_id_superstring_summary.name,
+                "--expect-test",
+                "FixtureUITests/FixtureUITests/testFixtureViewAppears",
+                "--require-success",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if full_id_superstring_test.returncode == 0:
+        fail("assert-xcresult must not match full expected test IDs by superstring")
     run(["python3", "scripts/aak.py", "validate-manual-remote-job", "templates/manual-remote-pr-session.job-request.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-manual-remote-receipt", "templates/manual-remote-pr-session.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "inspect", "--repo", ".", "--adapter", "templates/adapter.example.json", "--json"])
