@@ -49,6 +49,7 @@ python3 scripts/aak.py prepare-fixture-ui-smoke --adapter templates/adapter.exam
 bash templates/fixture-ui-smoke-command.example.sh
 python3 scripts/aak.py validate-fixture-ui-smoke-receipt templates/fixture-ui-smoke.receipt.example.json --json
 python3 scripts/aak.py validate-fixture-ui-smoke-receipt templates/ios-simulator-fixture-ui-smoke.receipt.example.json --json
+python3 scripts/aak.py hash-artifact artifacts/fixture-ui-smoke/fixture.log --json
 python3 scripts/aak.py validate-manual-remote-job templates/manual-remote-pr-session.job-request.example.json --json
 python3 scripts/aak.py validate-manual-remote-receipt templates/manual-remote-pr-session.receipt.example.json --json
 ```
@@ -59,13 +60,15 @@ The rendered workflow set includes device-free eligibility templates:
 
 - `macos-runner-health.yml` checks a specific Mac runner on demand.
 - `macos-ci-eligibility.yml` validates a private adapter, renders reusable workflows into scratch space, and checks Xcode readiness without building or testing the product.
-- `macos-fixture-ui-smoke.yml` manually runs a private sterile fixture smoke command, removes stale receipts, validates its receipt, and uploads only receipt-validated allowlisted evidence, including failure evidence when the private command writes a valid failed receipt during that run.
+- `macos-fixture-ui-smoke.yml` manually runs a private sterile fixture smoke command, removes stale receipts, validates its receipt and listed artifact hashes, and uploads only receipt-validated allowlisted evidence, including failure evidence when the private command writes a valid failed receipt during that run.
 - `ios-ci-eligibility.yml` validates a private iOS adapter, renders reusable workflows into scratch space, checks Xcode readiness, and inventories simulators without building, testing, booting, installing, launching, screenshotting, or touching physical devices. Use `check-xcode --adapter <adapter> --platform ios --require-simulator-destination --json` when an adoption proof should fail on an unavailable configured simulator destination.
-- `ios-simulator-fixture-ui-smoke.yml` manually runs a private sterile simulator fixture command, removes stale receipts, validates its receipt, and uploads only receipt-validated allowlisted evidence, including failure evidence when the private command writes a valid failed receipt during that run.
+- `ios-simulator-fixture-ui-smoke.yml` manually runs a private sterile simulator fixture command, removes stale receipts, validates its receipt and listed artifact hashes, and uploads only receipt-validated allowlisted evidence, including failure evidence when the private command writes a valid failed receipt during that run.
 
 Bind the self-hosted Mac lanes with private `ci.macosRunnerLabels`; keep physical iPhone workflows behind a separate approval gate.
 
 For the first real GUI proof after eligibility, use `macos-fixture-ui-smoke` or `ios-simulator-fixture-ui-smoke` with a private `automation` adapter block. The public kit provides the generic receipt shape in `templates/fixture-ui-smoke.receipt.example.json`, the iOS example in `templates/ios-simulator-fixture-ui-smoke.receipt.example.json`, and a copyable command scaffold in `templates/fixture-ui-smoke-command.example.sh`; private repos supply the fixture app, smoke command, log subsystem, and evidence allowlist.
+
+Use `hash-artifact` from private smoke scripts when writing receipt artifact metadata. File artifacts use normal SHA-256. Directory artifacts such as `.xcresult` bundles use an AAK manifest hash over sorted contained file paths, file sizes, and file hashes, so the public receipt can prove the bundle without publishing raw bundle internals. In CI, fixture workflows upload only receipt artifacts that pass hash verification and match the adapter `allowedArtifactGlobs`.
 
 See [Adopting the macOS CI Eligibility Lane](docs/adopting-macos-ci-eligibility.md), [Adopting macOS Fixture UI Smoke](docs/adopting-macos-fixture-ui-smoke.md), [Adopting the iOS CI Eligibility Lane](docs/adopting-ios-ci-eligibility.md), [Adopting iOS Simulator Fixture UI Smoke](docs/adopting-ios-simulator-fixture-ui-smoke.md), [Self-Hosted Runner Scope and Onboarding](docs/self-hosted-runner-scope-onboarding.md), the [Dedicated Mac Runner-Health Checklist](docs/dedicated-mac-runner-health-checklist.md), and the [Private Adapter Rollout Checklist](docs/private-adapter-rollout-checklist.md) for a repeatable public/private adoption path. Public proof records are indexed in [Proof Records](docs/proof-records/index.md).
 

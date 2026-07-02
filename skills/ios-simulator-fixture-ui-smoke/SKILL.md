@@ -25,6 +25,7 @@ Use this skill when iOS automation should prove GUI behavior on a simulator with
 6. Prefer XCTest UI tests, stable accessibility identifiers, or deterministic simulator commands over natural-language agent flows.
 7. Collect bounded evidence: result bundle paths, sanitized command summaries, fixture log counts, hashes, and sterile screenshots only when allowed.
 8. Write a fixture UI smoke receipt with `adapter.platform` set to `ios`.
+9. Validate the receipt with adapter-aware artifact verification before upload: `validate-fixture-ui-smoke-receipt <receipt> --adapter <adapter> --platform ios --verify-artifacts --json`.
 
 ## Verification
 
@@ -34,6 +35,7 @@ Before declaring success, try to disprove the smoke:
 - Confirm `check-xcode --adapter <adapter> --platform ios --require-simulator-destination --json` matched the configured simulator destination without requiring a boot.
 - Confirm the expected fixture bundle identifier or demo mode was the target.
 - Confirm at least one expected UI event appeared in logs or the result bundle.
+- Confirm receipt artifact paths, SHA-256 values, and sizes match files or directories produced during the run and are covered by the adapter artifact allowlist.
 - Confirm no personal screenshots, raw private accessibility trees, private URLs, UDIDs, or unredacted identifiers were captured.
 - Confirm the receipt states what did not run, including physical-device actions and non-fixture app automation.
 

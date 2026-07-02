@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import hashlib
 import json
 import os
 import platform
@@ -12,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -169,6 +172,16 @@ def reject_unsafe_relative_path(value: str, label: str, errors: list[str]) -> No
     path = Path(value)
     if path.is_absolute() or value.startswith("~") or ".." in path.parts:
         errors.append(f"{label} must be a relative sanitized path or glob")
+    if has_control_char(value):
+        errors.append(f"{label} must not contain control characters")
+
+
+def has_control_char(value: str) -> bool:
+    return any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def has_glob_metachar(value: str) -> bool:
+    return any(char in value for char in "*?[]{}!")
 
 
 def looks_like_image_path(value: str) -> bool:
@@ -400,11 +413,194 @@ def validate_artifact_reference(artifact: dict[str, Any], errors: list[str], pat
     artifact_path = require_string(artifact, "path", errors, path)
     if artifact_path.startswith("/") or artifact_path.startswith("~") or ".." in Path(artifact_path).parts:
         errors.append(f"{path}.path must be a relative sanitized path or storage ID")
+    if has_control_char(artifact_path):
+        errors.append(f"{path}.path must not contain control characters")
+    if has_glob_metachar(artifact_path):
+        errors.append(f"{path}.path must not contain glob metacharacters")
     sha256 = require_string(artifact, "sha256", errors, path)
     if sha256 and not re.fullmatch(r"^[0-9a-fA-F]{64}$", sha256):
         errors.append(f"{path}.sha256 must be a SHA-256 hex digest")
     if not is_integer(artifact.get("sizeBytes")) or artifact.get("sizeBytes") < 0:
         errors.append(f"{path}.sizeBytes must be a non-negative integer")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def collect_directory_files(path: Path) -> tuple[list[Path], list[str]]:
+    errors: list[str] = []
+    files: list[Path] = []
+    for child in sorted(path.rglob("*"), key=lambda item: item.relative_to(path).as_posix()):
+        if child.is_symlink():
+            errors.append(f"artifact directory contains symlink: {child.relative_to(path).as_posix()}")
+        elif child.is_file():
+            files.append(child)
+    return files, errors
+
+
+def sha256_directory_manifest(path: Path, files: list[Path] | None = None) -> tuple[str, list[str]]:
+    errors: list[str] = []
+    if files is None:
+        files, errors = collect_directory_files(path)
+    digest = hashlib.sha256()
+    digest.update(b"aak-directory-artifact-v1\0")
+    for file_path in files:
+        relative = file_path.relative_to(path).as_posix()
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(str(file_path.stat().st_size).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(sha256_file(file_path).encode("ascii"))
+        digest.update(b"\0")
+    return digest.hexdigest(), errors
+
+
+def artifact_size_bytes(path: Path) -> tuple[int, list[str]]:
+    if path.is_file():
+        return path.stat().st_size, []
+    files, errors = collect_directory_files(path)
+    return sum(file_path.stat().st_size for file_path in files), errors
+
+
+def artifact_metadata(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    if not path.exists():
+        return None, ["artifact path does not exist"]
+    if path.is_symlink():
+        return None, ["artifact path must not be a symlink"]
+    if path.is_file():
+        return {
+            "path": str(path),
+            "kind": "file",
+            "sha256": sha256_file(path),
+            "sizeBytes": path.stat().st_size,
+        }, []
+    if path.is_dir():
+        files, directory_errors = collect_directory_files(path)
+        digest, digest_errors = sha256_directory_manifest(path, files)
+        size_bytes = sum(file_path.stat().st_size for file_path in files)
+        return {
+            "path": str(path),
+            "kind": "directory",
+            "sha256": digest,
+            "sizeBytes": size_bytes,
+        }, [*directory_errors, *digest_errors]
+    return None, ["artifact path must be a file or directory"]
+
+
+def ensure_path_under_root(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def path_contains_symlink(root: Path, relative_path: str) -> bool:
+    current = root
+    for part in Path(relative_path).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def path_segments_match(path_segments: list[str], pattern_segments: list[str]) -> bool:
+    if not pattern_segments:
+        return not path_segments
+    pattern_head, *pattern_tail = pattern_segments
+    if pattern_head == "**":
+        return any(path_segments_match(path_segments[index:], pattern_tail) for index in range(len(path_segments) + 1))
+    if not path_segments:
+        return False
+    return fnmatch.fnmatchcase(path_segments[0], pattern_head) and path_segments_match(path_segments[1:], pattern_tail)
+
+
+def artifact_path_matches_allowlist(path: str, allowed_patterns: list[str]) -> bool:
+    path_segments = path.split("/")
+    matched = False
+    for pattern in allowed_patterns:
+        negated = pattern.startswith("!")
+        effective_pattern = pattern[1:] if negated else pattern
+        if not effective_pattern:
+            continue
+        pattern_matches = path == effective_pattern or path_segments_match(path_segments, effective_pattern.split("/"))
+        if pattern_matches:
+            matched = not negated
+    return matched
+
+
+def verify_fixture_receipt_artifacts(
+    receipt: dict[str, Any],
+    *,
+    artifact_root: Path,
+    allowed_artifact_paths: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    verified: list[dict[str, Any]] = []
+    errors: list[str] = []
+    root = artifact_root.resolve()
+    evidence = receipt.get("evidence")
+    artifacts = evidence.get("artifacts") if isinstance(evidence, dict) else []
+    artifacts = artifacts or []
+    for index, artifact in enumerate(artifacts):
+        path_label = f"evidence.artifacts[{index}]"
+        if not isinstance(artifact, dict):
+            continue
+        raw_path = artifact.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            continue
+        if (
+            Path(raw_path).is_absolute()
+            or raw_path.startswith("~")
+            or ".." in Path(raw_path).parts
+            or has_control_char(raw_path)
+            or has_glob_metachar(raw_path)
+        ):
+            continue
+        if allowed_artifact_paths is not None and not artifact_path_matches_allowlist(raw_path, allowed_artifact_paths):
+            errors.append(f"{path_label}.path is not covered by adapter artifact allowlist")
+            continue
+        if path_contains_symlink(root, raw_path):
+            errors.append(f"{path_label}.path must not contain symlinks")
+            continue
+
+        candidate = (root / raw_path).resolve()
+        if not ensure_path_under_root(candidate, root):
+            errors.append(f"{path_label}.path resolves outside artifact root")
+            continue
+
+        metadata, metadata_errors = artifact_metadata(candidate)
+        for error in metadata_errors:
+            errors.append(f"{path_label}: {error}")
+        if metadata is None:
+            continue
+
+        if artifact.get("sha256") != metadata["sha256"]:
+            errors.append(f"{path_label}.sha256 does not match artifact contents")
+        if artifact.get("sizeBytes") != metadata["sizeBytes"]:
+            errors.append(f"{path_label}.sizeBytes does not match artifact contents")
+
+        verified.append({
+            "label": artifact.get("label"),
+            "path": raw_path,
+            "kind": metadata["kind"],
+            "sha256": metadata["sha256"],
+            "sizeBytes": metadata["sizeBytes"],
+        })
+    return verified, errors
+
+
+def write_verified_artifacts_github_output(path: Path, verified_artifacts: list[dict[str, Any]]) -> None:
+    paths = [str(artifact["path"]) for artifact in verified_artifacts if artifact.get("path")]
+    delimiter = f"AAK_VERIFIED_ARTIFACT_PATHS_{uuid.uuid4().hex}"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"verified_artifact_paths<<{delimiter}\n")
+        handle.write("\n".join(paths))
+        handle.write(f"\n{delimiter}\n")
 
 
 def validate_fixture_ui_smoke_receipt_data(receipt: dict[str, Any]) -> list[str]:
@@ -864,28 +1060,90 @@ def command_validate_manual_remote_receipt_path(path: Path, *, json_output: bool
     return 0
 
 
-def command_validate_fixture_ui_smoke_receipt_path(path: Path, *, json_output: bool = False) -> int:
+def command_validate_fixture_ui_smoke_receipt_path(
+    path: Path,
+    *,
+    json_output: bool = False,
+    verify_artifacts: bool = False,
+    artifact_root: Path | None = None,
+    github_output: Path | None = None,
+    adapter_path: Path | None = None,
+    platform_name: str = "macos",
+) -> int:
     receipt, errors = load_json_file(path)
+    verified_artifacts: list[dict[str, Any]] = []
+    allowed_artifact_paths: list[str] | None = None
+    if adapter_path is not None:
+        adapter, adapter_errors = load_and_validate_adapter(adapter_path.expanduser().resolve())
+        errors.extend(adapter_errors)
+        if adapter is not None:
+            plan, plan_errors = build_fixture_ui_smoke_plan(adapter, platform_name=platform_name)
+            errors.extend(plan_errors)
+            allowed_artifact_paths = [str(item) for item in (plan.get("artifactPaths") or [])]
     if receipt is not None:
         errors.extend(validate_fixture_ui_smoke_receipt_data(receipt))
+        if verify_artifacts:
+            resolved_root = artifact_root.expanduser().resolve() if artifact_root is not None else Path.cwd().resolve()
+            verified_artifacts, artifact_errors = verify_fixture_receipt_artifacts(
+                receipt,
+                artifact_root=resolved_root,
+                allowed_artifact_paths=allowed_artifact_paths,
+            )
+            errors.extend(artifact_errors)
     if errors:
         if json_output:
-            emit_json({"ok": False, "path": str(path), "errors": errors})
+            payload: dict[str, Any] = {"ok": False, "path": str(path), "errors": errors}
+            if verify_artifacts:
+                payload["verifiedArtifacts"] = verified_artifacts
+            emit_json(payload)
         else:
             for error in errors:
                 eprint(f"error: {error}")
         return 1
     assert receipt is not None
+    if github_output is not None:
+        if not verify_artifacts:
+            eprint("error: --github-output requires --verify-artifacts")
+            return 1
+        write_verified_artifacts_github_output(github_output, verified_artifacts)
     if json_output:
-        emit_json({
+        payload = {
             "ok": True,
             "path": str(path),
             "result": receipt.get("result"),
             "fixtureBundleIdentifier": (receipt.get("target") or {}).get("fixtureBundleIdentifier"),
             "physical_device_actions": bool((receipt.get("target") or {}).get("physicalDeviceActions")),
-        })
+        }
+        if verify_artifacts:
+            payload["verifiedArtifacts"] = verified_artifacts
+        emit_json(payload)
     else:
         print(f"valid fixture UI smoke receipt: {(receipt.get('target') or {}).get('fixtureBundleIdentifier')}")
+        if verify_artifacts:
+            print(f"verified artifacts: {len(verified_artifacts)}")
+    return 0
+
+
+def command_hash_artifact(args: argparse.Namespace) -> int:
+    path = Path(args.path).expanduser().resolve()
+    metadata, errors = artifact_metadata(path)
+    if errors:
+        if args.json:
+            emit_json({"ok": False, "errors": errors})
+        else:
+            for error in errors:
+                eprint(f"error: {error}")
+        return 1
+    assert metadata is not None
+    if args.json:
+        emit_json({
+            "ok": True,
+            "kind": metadata["kind"],
+            "sha256": metadata["sha256"],
+            "sizeBytes": metadata["sizeBytes"],
+        })
+    else:
+        print(metadata["sha256"])
     return 0
 
 
@@ -1490,8 +1748,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fixture_receipt_parser.add_argument("path", help="Fixture UI smoke receipt JSON path.")
     fixture_receipt_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    fixture_receipt_parser.add_argument(
+        "--verify-artifacts",
+        action="store_true",
+        help="Verify receipt artifact paths, sizes, and hashes against local files.",
+    )
+    fixture_receipt_parser.add_argument(
+        "--artifact-root",
+        help="Root used to resolve relative receipt artifact paths when verifying artifacts. Defaults to the current directory.",
+    )
+    fixture_receipt_parser.add_argument(
+        "--github-output",
+        help="Optional GITHUB_OUTPUT file to populate with verified_artifact_paths when verifying artifacts.",
+    )
+    fixture_receipt_parser.add_argument(
+        "--adapter",
+        help="Optional adapter JSON path used to require verified artifact paths to match automation.allowedArtifactGlobs.",
+    )
+    fixture_receipt_parser.add_argument(
+        "--platform",
+        choices=["macos", "ios"],
+        default="macos",
+        help="Adapter platform used with --adapter.",
+    )
     fixture_receipt_parser.set_defaults(
-        func=lambda args: command_validate_fixture_ui_smoke_receipt_path(Path(args.path), json_output=args.json)
+        func=lambda args: command_validate_fixture_ui_smoke_receipt_path(
+            Path(args.path),
+            json_output=args.json,
+            verify_artifacts=args.verify_artifacts,
+            artifact_root=Path(args.artifact_root) if args.artifact_root else None,
+            github_output=Path(args.github_output) if args.github_output else None,
+            adapter_path=Path(args.adapter) if args.adapter else None,
+            platform_name=args.platform,
+        )
     )
 
     fixture_prepare_parser = subparsers.add_parser(
@@ -1527,6 +1816,14 @@ def build_parser() -> argparse.ArgumentParser:
     xcresult_parser.add_argument("path", help="Path to an existing .xcresult bundle.")
     xcresult_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     xcresult_parser.set_defaults(func=command_summarize_xcresult)
+
+    hash_artifact_parser = subparsers.add_parser(
+        "hash-artifact",
+        help="Compute the Apple Agent Kit SHA-256 and size metadata for a file or directory artifact.",
+    )
+    hash_artifact_parser.add_argument("path", help="Artifact file or directory path.")
+    hash_artifact_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    hash_artifact_parser.set_defaults(func=command_hash_artifact)
 
     return parser
 

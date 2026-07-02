@@ -52,8 +52,21 @@ python3 path/to/apple-agent-kit/scripts/aak.py prepare-fixture-ui-smoke \
 
 python3 path/to/apple-agent-kit/scripts/aak.py validate-fixture-ui-smoke-receipt \
   artifacts/fixture-ui-smoke/fixture-ui-smoke.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --platform ios \
+  --verify-artifacts \
   --json
 ```
+
+Use `hash-artifact` when writing receipt metadata for logs, summaries, screenshots, or `.xcresult` bundles:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py hash-artifact \
+  artifacts/fixture-ui-smoke/fixture.xcresult \
+  --json
+```
+
+For files, the reported `sha256` is the file SHA-256. For directories such as `.xcresult`, AAK reports a deterministic manifest hash over sorted contained file paths, file sizes, and file hashes. Keep the raw result bundle private or upload it only through an adapter-allowlisted artifact path; the receipt should publish only the relative path, hash, size, and sanitized summary counts.
 
 Before dispatching the workflow, verify the configured simulator destination without booting or touching devices:
 
@@ -77,7 +90,7 @@ Use `templates/fixture-ui-smoke-command.example.sh` as the receipt-writing scaff
 4. Store the private adapter in `APPLE_AGENT_KIT_ADAPTER_JSON`.
 5. Dispatch the workflow manually and type `fixture-ui-smoke` in the approval input.
 
-The workflow validates the adapter, prepares the fixture command for `platform=ios`, checks Xcode readiness, removes any pre-existing receipt at the configured path, runs only the private fixture command, validates the fixture receipt even after a failed smoke command, asserts the simulator boundary when the receipt is valid, always uploads the receipt for diagnosis when the path is known, and uploads adapter-allowlisted evidence only after receipt validation succeeds. A failed smoke can still publish diagnostic evidence when the private command writes a valid privacy-safe failed receipt during that run.
+The workflow validates the adapter, prepares the fixture command for `platform=ios`, checks Xcode readiness, removes any pre-existing receipt at the configured path, runs only the private fixture command, validates the fixture receipt and its adapter-allowlisted artifact hashes even after a failed smoke command, asserts the simulator boundary when the receipt is valid, always uploads the receipt for diagnosis when the path is known, and uploads only verified receipt artifacts that are also covered by the adapter allowlist. A failed smoke can still publish diagnostic evidence when the private command writes a valid privacy-safe failed receipt during that run.
 
 ## Privacy Rules
 
@@ -85,6 +98,8 @@ The workflow validates the adapter, prepares the fixture command for `platform=i
 - `privacy.redactSecrets` must be `true`.
 - `privacy.screenshots` must be `none` or `sterile-only`.
 - Artifact paths must be relative and sanitized.
+- Receipt artifact paths must be literal paths, not glob patterns.
+- Artifact hashes and sizes must match the files or directories produced during the run.
 - Keep raw simulator logs, full UI trees, result bundle internals, host paths, and account content out of public receipts.
 
 ## Promotion Gate
@@ -94,6 +109,7 @@ Do not promote from simulator fixture smoke to physical-device automation until:
 - The same fixture receipt passes on the default branch.
 - The configured simulator destination is available according to `check-xcode --adapter ... --require-simulator-destination --json`.
 - The expected fixture events are present in logs or result bundles.
+- Receipt artifact paths, hashes, and sizes verify locally against the adapter allowlist with `validate-fixture-ui-smoke-receipt --adapter .apple-agent-kit.json --platform ios --verify-artifacts`.
 - The receipt states `adapter.platform` is `ios`.
 - Physical-device actions are explicitly excluded.
 - Any screenshots are sterile and adapter-allowlisted.

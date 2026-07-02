@@ -24,6 +24,7 @@ Use this skill when macOS automation should prove GUI behavior without touching 
 5. Run the fixture smoke command from the private repo. Prefer stable accessibility identifiers, scripted commands, or XCTest UI tests over natural-language agent flows.
 6. Collect bounded evidence: result bundle paths, sanitized command output, OSLog excerpts for the fixture subsystem, sterile screenshots only when allowed, and hashes/counts for sensitive objects.
 7. Write a fixture UI smoke receipt. Use `templates/fixture-ui-smoke.receipt.example.json` as the public shape.
+8. Validate the receipt with adapter-aware artifact verification before upload: `validate-fixture-ui-smoke-receipt <receipt> --adapter <adapter> --verify-artifacts --json`.
 
 ## Verification
 
@@ -31,6 +32,7 @@ Before declaring success, try to disprove the smoke:
 
 - Confirm the expected fixture bundle identifier or demo mode was the target.
 - Confirm at least one expected UI event appeared in logs or the result bundle.
+- Confirm receipt artifact paths, SHA-256 values, and sizes match files or directories produced during the run and are covered by the adapter artifact allowlist.
 - Confirm no personal screenshots, raw private accessibility trees, private URLs, or unredacted identifiers were captured.
 - Confirm negative paths are represented when practical, such as disabled controls, missing element IDs, invalid inputs, or stale snapshots.
 - Confirm the receipt states what did not run, including physical-device actions and non-fixture app automation.
