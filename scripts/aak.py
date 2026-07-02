@@ -1467,6 +1467,243 @@ def run_command(command: list[str], timeout: int = 20) -> tuple[int, str, str]:
     return completed.returncode, completed.stdout, completed.stderr
 
 
+XCRESULT_STATUS_PASS = {"pass", "passed", "success", "succeeded"}
+XCRESULT_STATUS_FAIL = {"error", "errored", "fail", "failed", "failure", "cancelled", "canceled"}
+XCRESULT_STATUS_SKIP = {"skip", "skipped", "not executed", "notrun", "not run"}
+
+
+def iter_json_items(value: Any) -> list[tuple[str, Any]]:
+    items: list[tuple[str, Any]] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            items.append((str(key), child))
+            items.extend(iter_json_items(child))
+    elif isinstance(value, list):
+        for child in value:
+            items.extend(iter_json_items(child))
+    return items
+
+
+def iter_json_objects(value: Any) -> list[dict[str, Any]]:
+    objects: list[dict[str, Any]] = []
+    if isinstance(value, dict):
+        objects.append(value)
+        for child in value.values():
+            objects.extend(iter_json_objects(child))
+    elif isinstance(value, list):
+        for child in value:
+            objects.extend(iter_json_objects(child))
+    return objects
+
+
+def direct_string_values(value: dict[str, Any]) -> list[str]:
+    return [child for child in value.values() if isinstance(child, str)]
+
+
+def first_int_for_keys(value: Any, keys: set[str]) -> int | None:
+    lowered_keys = {key.lower() for key in keys}
+    for key, child in iter_json_items(value):
+        if key.lower() in lowered_keys and is_integer(child):
+            return int(child)
+    return None
+
+
+def first_list_count_for_keys(value: Any, keys: set[str]) -> int | None:
+    lowered_keys = {key.lower() for key in keys}
+    for key, child in iter_json_items(value):
+        if key.lower() in lowered_keys and isinstance(child, list):
+            return len(child)
+    return None
+
+
+def first_status_for_keys(value: Any, keys: set[str]) -> str | None:
+    lowered_keys = {key.lower() for key in keys}
+    for key, child in iter_json_items(value):
+        if key.lower() in lowered_keys and isinstance(child, str) and child.strip():
+            return child.strip()
+    return None
+
+
+def status_values_for_keys(value: Any, keys: set[str]) -> list[str]:
+    lowered_keys = {key.lower() for key in keys}
+    return [
+        child.strip()
+        for key, child in iter_json_items(value)
+        if key.lower() in lowered_keys and isinstance(child, str) and child.strip()
+    ]
+
+
+def direct_status_values_for_keys(value: dict[str, Any], keys: set[str]) -> list[str]:
+    lowered_keys = {key.lower() for key in keys}
+    return [
+        child.strip()
+        for key, child in value.items()
+        if key.lower() in lowered_keys and isinstance(child, str) and child.strip()
+    ]
+
+
+def normalize_xcresult_test_identifier(value: str) -> str:
+    value = value.strip()
+    if value.endswith("()"):
+        value = value[:-2]
+    return value
+
+
+def xcresult_test_name_matches(expected: str, value: str) -> bool:
+    normalized_expected = normalize_xcresult_test_identifier(expected)
+    normalized_value = normalize_xcresult_test_identifier(value)
+    if normalized_value == normalized_expected:
+        return True
+    tokens = [
+        normalize_xcresult_test_identifier(token)
+        for token in re.split(r"[/.\s\[\]():]+", normalized_value)
+        if token
+    ]
+    return normalized_expected in tokens
+
+
+def json_string_values(value: Any) -> list[str]:
+    strings: list[str] = []
+    if isinstance(value, str):
+        strings.append(value)
+    elif isinstance(value, dict):
+        for child in value.values():
+            strings.extend(json_string_values(child))
+    elif isinstance(value, list):
+        for child in value:
+            strings.extend(json_string_values(child))
+    return strings
+
+
+def load_xcresult_summary_json(path: Path) -> tuple[Any | None, list[str]]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, ["summary JSON not found"]
+    except json.JSONDecodeError as exc:
+        return None, [f"invalid summary JSON: {exc}"]
+    except OSError as exc:
+        return None, [f"could not read summary JSON: {exc}"]
+    if not isinstance(value, (dict, list)):
+        return None, ["summary JSON must contain an object or array"]
+    return value, []
+
+
+def load_xcresult_summary_from_bundle(path: Path, *, include_tests: bool = False) -> tuple[Any | None, list[str]]:
+    if not path.exists():
+        return None, ["xcresult bundle not found"]
+    status, stdout, stderr = run_command(
+        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(path), "--compact"],
+        timeout=30,
+    )
+    if status != 0 or not stdout.strip():
+        return None, ["could not parse xcresult test summary"]
+    try:
+        value = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        return None, [f"invalid xcresulttool summary JSON: {exc}"]
+    if not isinstance(value, (dict, list)):
+        return None, ["xcresulttool summary must contain an object or array"]
+    if not include_tests:
+        return value, []
+
+    tests_status, tests_stdout, tests_stderr = run_command(
+        ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(path), "--compact"],
+        timeout=30,
+    )
+    if tests_status != 0 or not tests_stdout.strip():
+        return None, ["could not parse xcresult test list"]
+    try:
+        tests_value = json.loads(tests_stdout)
+    except json.JSONDecodeError as exc:
+        return None, [f"invalid xcresulttool tests JSON: {exc}"]
+    if not isinstance(tests_value, (dict, list)):
+        return None, ["xcresulttool tests output must contain an object or array"]
+    return {"summary": value, "tests": tests_value}, []
+
+
+def summarize_xcresult_assertions(summary: Any, expected_tests: list[str], require_success: bool) -> dict[str, Any]:
+    failed_count = first_int_for_keys(summary, {"failedTests", "failedTestCount", "failureCount"})
+    if failed_count is None:
+        failed_count = first_list_count_for_keys(summary, {"failedTests", "testFailures", "failures"})
+    passed_count = first_int_for_keys(summary, {"passedTests", "passedTestCount"})
+    skipped_count = first_int_for_keys(summary, {"skippedTests", "skippedTestCount"})
+    total_count = first_int_for_keys(summary, {"totalTests", "testCount", "totalTestCount"})
+    expected_failure_count = first_int_for_keys(summary, {"expectedFailures", "expectedFailureCount"})
+    result = first_status_for_keys(summary, {"result", "status", "testStatus"})
+    status_values = status_values_for_keys(summary, {"result", "status", "testStatus"})
+    lowered_result = result.lower() if result else None
+    lowered_status_values = [value.lower() for value in status_values]
+    strings = json_string_values(summary)
+    objects = iter_json_objects(summary)
+    expected: list[dict[str, Any]] = []
+    for name in expected_tests:
+        matching_objects = [
+            item
+            for item in objects
+            if any(xcresult_test_name_matches(name, value) for value in direct_string_values(item))
+        ]
+        matching_statuses = [
+            status
+            for item in matching_objects
+            for status in direct_status_values_for_keys(item, {"result", "status", "testStatus"})
+        ]
+        lowered_matching_statuses = [status.lower() for status in matching_statuses]
+        expected.append({
+            "name": name,
+            "found": bool(matching_objects) or any(xcresult_test_name_matches(name, value) for value in strings),
+            "passed": any(status in XCRESULT_STATUS_PASS for status in lowered_matching_statuses),
+            "skipped": any(status in XCRESULT_STATUS_SKIP for status in lowered_matching_statuses),
+        })
+
+    errors: list[str] = []
+    missing = [item["name"] for item in expected if not item["found"]]
+    if missing:
+        errors.append("expected tests not found: " + ", ".join(missing))
+
+    if require_success:
+        if failed_count is None and not lowered_status_values:
+            errors.append("could not determine xcresult pass/fail status")
+        if failed_count is not None and failed_count > 0:
+            errors.append(f"xcresult reports failed tests: {failed_count}")
+        failing_statuses = [
+            value
+            for value in lowered_status_values
+            if value in XCRESULT_STATUS_FAIL or "fail" in value or "error" in value
+        ]
+        if failing_statuses:
+            errors.append("xcresult contains failing test status")
+        if lowered_result is not None and lowered_result not in XCRESULT_STATUS_PASS:
+            if lowered_result in XCRESULT_STATUS_FAIL or "fail" in lowered_result or "error" in lowered_result:
+                errors.append(f"xcresult status is not passing: {result}")
+            else:
+                errors.append(f"xcresult status is not recognized as passing: {result}")
+        not_passing = [item["name"] for item in expected if item["found"] and not item["passed"]]
+        skipped = [item["name"] for item in expected if item["skipped"]]
+        if skipped:
+            errors.append("expected tests were skipped: " + ", ".join(skipped))
+        elif not_passing:
+            errors.append("expected tests did not report passing status: " + ", ".join(not_passing))
+
+    return {
+        "ok": not errors,
+        "result": result,
+        "counts": {
+            "passedTests": passed_count,
+            "failedTests": failed_count,
+            "skippedTests": skipped_count,
+            "expectedFailures": expected_failure_count,
+            "totalTests": total_count,
+        },
+        "assertions": {
+            "requireSuccess": require_success,
+            "expectedTests": expected,
+            "inspectedStringValues": len(strings),
+        },
+        "errors": errors,
+    }
+
+
 def parse_destination_components(destination: str) -> dict[str, str]:
     components: dict[str, str] = {}
     for part in destination.split(","):
@@ -1704,6 +1941,69 @@ def command_summarize_xcresult(args: argparse.Namespace) -> int:
     return 0 if payload["ok"] else 1
 
 
+def command_assert_xcresult(args: argparse.Namespace) -> int:
+    expected_tests = args.expect_test or []
+    invalid_expected = [
+        name
+        for name in expected_tests
+        if not isinstance(name, str)
+        or not name
+        or len(name) > 256
+        or has_control_char(name)
+        or any(pattern.search(name) for pattern in FORBIDDEN_CONTRACT_TEXT)
+    ]
+    if invalid_expected:
+        errors = ["expected test names must be non-secret printable identifiers"]
+        if args.json:
+            emit_json({"ok": False, "errors": errors})
+        else:
+            for error in errors:
+                eprint(f"error: {error}")
+        return 64
+
+    if args.path:
+        summary, errors = load_xcresult_summary_from_bundle(
+            Path(args.path).expanduser().resolve(),
+            include_tests=bool(expected_tests),
+        )
+        source_kind = "xcresult"
+    else:
+        summary, errors = load_xcresult_summary_json(Path(args.summary_json).expanduser().resolve())
+        source_kind = "summary-json"
+
+    payload: dict[str, Any] = {
+        "ok": False,
+        "timestamp": now_iso(),
+        "sourceKind": source_kind,
+        "errors": errors,
+    }
+    if summary is not None:
+        assertion_summary = summarize_xcresult_assertions(summary, expected_tests, args.require_success)
+        payload.update(assertion_summary)
+        payload["sourceKind"] = source_kind
+
+    if args.json:
+        emit_json(payload)
+    else:
+        print(f"xcresult proof: ok={payload['ok']} source={source_kind}")
+        result = payload.get("result")
+        if result:
+            print(f"result={result}")
+        counts = payload.get("counts")
+        if isinstance(counts, dict):
+            compact_counts = ", ".join(f"{key}={value}" for key, value in counts.items() if value is not None)
+            if compact_counts:
+                print(compact_counts)
+        assertions = payload.get("assertions")
+        if isinstance(assertions, dict):
+            for item in assertions.get("expectedTests") or []:
+                if isinstance(item, dict):
+                    print(f"expected test: {item.get('name')} found={item.get('found')}")
+        for error in payload.get("errors") or []:
+            eprint(f"error: {error}")
+    return 0 if payload["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aak",
@@ -1816,6 +2116,30 @@ def build_parser() -> argparse.ArgumentParser:
     xcresult_parser.add_argument("path", help="Path to an existing .xcresult bundle.")
     xcresult_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     xcresult_parser.set_defaults(func=command_summarize_xcresult)
+
+    assert_xcresult_parser = subparsers.add_parser(
+        "assert-xcresult",
+        help="Assert that an xcresult summary proves required tests and pass status.",
+    )
+    assert_xcresult_source = assert_xcresult_parser.add_mutually_exclusive_group(required=True)
+    assert_xcresult_source.add_argument("--path", help="Path to an existing .xcresult bundle.")
+    assert_xcresult_source.add_argument(
+        "--summary-json",
+        help="Path to saved xcresulttool summary or tests JSON, useful for sterile fixtures and parser tests.",
+    )
+    assert_xcresult_parser.add_argument(
+        "--expect-test",
+        action="append",
+        default=[],
+        help="Expected XCTest identifier or method substring. May be repeated.",
+    )
+    assert_xcresult_parser.add_argument(
+        "--require-success",
+        action="store_true",
+        help="Fail unless the summary reports a passing status or zero failed tests.",
+    )
+    assert_xcresult_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    assert_xcresult_parser.set_defaults(func=command_assert_xcresult)
 
     hash_artifact_parser = subparsers.add_parser(
         "hash-artifact",
