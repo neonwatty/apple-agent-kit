@@ -12,6 +12,7 @@ Use this skill whenever a workflow produces an `xcresult` bundle.
 - Confirm the bundle exists.
 - Use `xcrun xcresulttool get test-results summary` when available.
 - Use `python3 scripts/aak.py assert-xcresult --path <bundle> --expect-test <test> --require-success --json` when a workflow has known XCTest or UI smoke methods.
+- Pass exact method names or full XCTest identifiers. The matcher should use exact path components from `xcresulttool` fields, not loose substrings.
 - Use `xcrun xccov view --report` for coverage when coverage is enabled.
 - Summarize failures before logs.
 - Upload the bundle on CI failure.
