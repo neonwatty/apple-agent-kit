@@ -44,6 +44,18 @@ Adapter `allowedArtifactGlobs` may use glob patterns, but receipt `evidence.arti
 
 iOS simulator fixture smoke receipts may reference result bundles or simulator logs only through sanitized paths, hashes, sizes, and counts. Keep raw simulator logs, full result bundle internals, UDIDs, and screenshots out of public evidence unless a sterile screenshot policy explicitly allows them.
 
+When an Xcode test run produces a result bundle, assert the bundle before using it as proof:
+
+```bash
+python3 scripts/aak.py assert-xcresult \
+  --path artifacts/fixture-ui-smoke/fixture.xcresult \
+  --expect-test testFixtureViewAppears \
+  --require-success \
+  --json
+```
+
+The assertion output is intentionally small: pass/fail status, sanitized counts, expected-test presence, and errors. Keep raw bundle internals private unless a private adapter explicitly allowlists the bundle artifact.
+
 For local Xcode readiness, prefer:
 
 ```bash

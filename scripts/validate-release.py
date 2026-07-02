@@ -45,6 +45,7 @@ REQUIRED_FILES = [
     "templates/fixture-ui-smoke-command.example.sh",
     "templates/fixture-ui-smoke.receipt.example.json",
     "templates/ios-simulator-fixture-ui-smoke.receipt.example.json",
+    "templates/xcresult-summary.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
     "templates/github-actions/macos-fixture-ui-smoke.yml",
     "templates/github-actions/manual-remote-pr-session.yml",
@@ -210,6 +211,73 @@ def check_cli() -> None:
         run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", str(receipt_path), "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/fixture-ui-smoke.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/ios-simulator-fixture-ui-smoke.receipt.example.json", "--json"])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "assert-xcresult",
+        "--summary-json",
+        "templates/xcresult-summary.example.json",
+        "--expect-test",
+        "testFixtureViewAppears",
+        "--expect-test",
+        "testFixtureButtonUpdatesLabel",
+        "--require-success",
+        "--json",
+    ])
+    missing_test = subprocess.run(
+        [
+            "python3",
+            "scripts/aak.py",
+            "assert-xcresult",
+            "--summary-json",
+            "templates/xcresult-summary.example.json",
+            "--expect-test",
+            "testMissingFixtureAssertion",
+            "--require-success",
+            "--json",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if missing_test.returncode == 0:
+        fail("assert-xcresult must fail when an expected test is absent")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as superstring_summary:
+        json.dump(
+            {
+                "result": "Passed",
+                "failedTests": 0,
+                "passedTests": 1,
+                "tests": [
+                    {
+                        "name": "testFixtureViewAppearsInCompactMode",
+                        "result": "Passed",
+                    }
+                ],
+            },
+            superstring_summary,
+        )
+        superstring_summary.flush()
+        superstring_test = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "assert-xcresult",
+                "--summary-json",
+                superstring_summary.name,
+                "--expect-test",
+                "testFixtureViewAppears",
+                "--require-success",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if superstring_test.returncode == 0:
+        fail("assert-xcresult must not match expected tests by superstring")
     run(["python3", "scripts/aak.py", "validate-manual-remote-job", "templates/manual-remote-pr-session.job-request.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-manual-remote-receipt", "templates/manual-remote-pr-session.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "inspect", "--repo", ".", "--adapter", "templates/adapter.example.json", "--json"])

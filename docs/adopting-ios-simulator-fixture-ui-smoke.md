@@ -68,6 +68,18 @@ python3 path/to/apple-agent-kit/scripts/aak.py hash-artifact \
 
 For files, the reported `sha256` is the file SHA-256. For directories such as `.xcresult`, AAK reports a deterministic manifest hash over sorted contained file paths, file sizes, and file hashes. Keep the raw result bundle private or upload it only through an adapter-allowlisted artifact path; the receipt should publish only the relative path, hash, size, and sanitized summary counts.
 
+When the private fixture command runs XCTest or XCUITest, assert the result bundle before writing the final receipt:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py assert-xcresult \
+  --path artifacts/fixture-ui-smoke/fixture.xcresult \
+  --expect-test testFixtureViewAppears \
+  --require-success \
+  --json
+```
+
+This catches the false-positive case where `xcodebuild` exits successfully but the intended UI smoke method did not execute.
+
 Before dispatching the workflow, verify the configured simulator destination without booting or touching devices:
 
 ```bash

@@ -44,6 +44,7 @@ python3 scripts/aak.py render-workflows --adapter templates/adapter.example.json
 python3 scripts/aak.py check-xcode --json
 python3 scripts/aak.py check-xcode --adapter templates/adapter.example.json --platform ios --json
 python3 scripts/aak.py summarize-xcresult path/to/TestResults.xcresult --json
+python3 scripts/aak.py assert-xcresult --summary-json templates/xcresult-summary.example.json --expect-test testFixtureViewAppears --require-success --json
 python3 scripts/aak.py prepare-fixture-ui-smoke --adapter templates/adapter.example.json --script /tmp/aak-fixture-smoke.sh --approval fixture-ui-smoke --json
 python3 scripts/aak.py prepare-fixture-ui-smoke --adapter templates/adapter.example.json --script /tmp/aak-ios-fixture-smoke.sh --approval fixture-ui-smoke --platform ios --json
 bash templates/fixture-ui-smoke-command.example.sh
@@ -69,6 +70,8 @@ Bind the self-hosted Mac lanes with private `ci.macosRunnerLabels`; keep physica
 For the first real GUI proof after eligibility, use `macos-fixture-ui-smoke` or `ios-simulator-fixture-ui-smoke` with a private `automation` adapter block. The public kit provides the generic receipt shape in `templates/fixture-ui-smoke.receipt.example.json`, the iOS example in `templates/ios-simulator-fixture-ui-smoke.receipt.example.json`, and a copyable command scaffold in `templates/fixture-ui-smoke-command.example.sh`; private repos supply the fixture app, smoke command, log subsystem, and evidence allowlist.
 
 Use `hash-artifact` from private smoke scripts when writing receipt artifact metadata. File artifacts use normal SHA-256. Directory artifacts such as `.xcresult` bundles use an AAK manifest hash over sorted contained file paths, file sizes, and file hashes, so the public receipt can prove the bundle without publishing raw bundle internals. In CI, fixture workflows upload only receipt artifacts that pass hash verification and match the adapter `allowedArtifactGlobs`.
+
+Use `assert-xcresult` after Xcode test runs to turn the result bundle into a proof: require a passing status, assert the expected XCTest or UI smoke method appeared in `xcresulttool` output, and emit only sanitized counts and assertion results. The command accepts either `--path path/to/TestResults.xcresult` for live CI or `--summary-json` for sterile parser fixtures and saved parser input.
 
 See [Adopting the macOS CI Eligibility Lane](docs/adopting-macos-ci-eligibility.md), [Adopting macOS Fixture UI Smoke](docs/adopting-macos-fixture-ui-smoke.md), [Adopting the iOS CI Eligibility Lane](docs/adopting-ios-ci-eligibility.md), [Adopting iOS Simulator Fixture UI Smoke](docs/adopting-ios-simulator-fixture-ui-smoke.md), [Self-Hosted Runner Scope and Onboarding](docs/self-hosted-runner-scope-onboarding.md), the [Dedicated Mac Runner-Health Checklist](docs/dedicated-mac-runner-health-checklist.md), and the [Private Adapter Rollout Checklist](docs/private-adapter-rollout-checklist.md) for a repeatable public/private adoption path. Public proof records are indexed in [Proof Records](docs/proof-records/index.md).
 

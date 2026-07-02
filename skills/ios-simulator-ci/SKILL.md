@@ -27,3 +27,5 @@ Use this skill for iOS simulator automation.
 ## Verification
 
 Parse or inspect `xcresult` output. If UI smoke passes, still check that the expected test target actually ran.
+
+Use `python3 scripts/aak.py assert-xcresult --path <bundle> --expect-test <test> --require-success --json` when a result bundle is available. The proof should fail if the expected UI smoke test is absent, even when `xcodebuild` exits successfully.

@@ -1,0 +1,27 @@
+{
+  "failedTests": 0,
+  "passedTests": 2,
+  "result": "Passed",
+  "skippedTests": 0,
+  "testNodes": [
+    {
+      "children": [
+        {
+          "duration": 0.42,
+          "identifier": "FixtureUITests/testFixtureViewAppears",
+          "name": "testFixtureViewAppears",
+          "result": "Passed"
+        },
+        {
+          "duration": 0.31,
+          "identifier": "FixtureUITests/testFixtureButtonUpdatesLabel",
+          "name": "testFixtureButtonUpdatesLabel",
+          "result": "Passed"
+        }
+      ],
+      "name": "FixtureUITests",
+      "result": "Passed"
+    }
+  ],
+  "totalTests": 2
+}
