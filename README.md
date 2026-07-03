@@ -1,16 +1,59 @@
 # Apple Agent Kit
 
-Apple Agent Kit is an open-source Codex plugin and agent playbook collection for proof-driven macOS and iOS automation.
+Proof-driven macOS and iOS automation for coding agents.
 
-The public kit contains reusable patterns only: skills, scripts, templates, receipt formats, and privacy-safe evidence rules. App-specific details such as bundle identifiers, schemes, device names, signing teams, runner labels, secret names, and product smoke profiles belong in private adapters.
+Apple Agent Kit gives Codex, Claude Code, and CI reusable playbooks, dry-run scripts, GitHub Actions templates, schemas, and privacy-safe evidence rules for Apple app repos. The public kit owns the generic automation contracts; private adapters supply projects, schemes, runner labels, devices, signing, fixture commands, and evidence policy.
 
-## Goals
+Start with eligibility. Promote only when the proof is clean.
 
-- Help coding agents set up reliable Xcode build, test, smoke, and release checks.
-- Make self-hosted Mac runner and physical iPhone automation repeatable.
-- Capture evidence that can be audited after the run.
-- Keep private product details out of the public plugin.
-- Support Codex first while keeping the content easy to reuse from Claude Code.
+## Start Here
+
+```bash
+git clone https://github.com/neonwatty/apple-agent-kit.git
+cd apple-agent-kit
+python3 scripts/validate-release.py
+python3 scripts/aak.py inspect --repo . --adapter templates/adapter.example.json --json
+python3 scripts/aak.py render-workflows --adapter templates/adapter.example.json --output /tmp/aak-render --force
+```
+
+See [Install and Reuse](docs/install.md) for Codex and Claude Code validation paths, including local plugin validation and source-checkout testing.
+
+## What It Enables
+
+| Stage | Use it for | Public safety boundary |
+| --- | --- | --- |
+| Intake | Inspect an Apple repo and choose relevant automation tracks. | Read-only; no device, runner, app, or account actions. |
+| Adapter validation | Check the private adapter shape before running workflows. | Real project, signing, runner, bundle, and device values stay outside this repo. |
+| Workflow rendering | Render reusable GitHub Actions workflows into scratch space for review. | Rendering is dry-run oriented and reports no physical-device actions. |
+| macOS and iOS eligibility | Prove a repo can consume AAK before product automation. | No product build/test, app launch, screenshots, WDA, simulator boot, or physical-device work. |
+| Fixture UI smoke | Promote to deterministic GUI proof against sterile fixture apps, demo modes, or test-only surfaces. | Manual dispatch, exact approval input, validated receipts, adapter allowlisted artifacts only. |
+| `xcresult` proof | Assert the expected XCTest or UI smoke method actually appeared in result-bundle output. | Emits sanitized counts and assertion results, not raw bundle internals. |
+| Runner health | Check self-hosted Mac runner readiness. | Runner labels and host details stay private; no product or device work. |
+| Manual remote PR session | Request exact-SHA work from a private Mac through a pull-based artifact contract. | Public workflow creates a validated request only; private adapters decide what runs. |
+
+## Proof-Backed Adoption
+
+Current public proof records show the eligibility path working across macOS and iOS app repos:
+
+- [Foil macOS CI Eligibility Proof](docs/proof-records/foil-macos-ci-eligibility-2026-06-25.md)
+- [Foil iOS CI Eligibility Proof](docs/proof-records/foil-ios-ci-eligibility-2026-06-25.md)
+- [PRCard iOS CI Eligibility Proof](docs/proof-records/prcard-ios-ci-eligibility-2026-06-27.md)
+
+For the source-backed capability map, adoption summary, next-step recommendation, and landing-page plan, see [Apple Agent Kit Positioning And Landing Page Plan](docs/positioning-and-landing-page.md).
+
+## Public And Private Split
+
+This public repo contains reusable patterns only:
+
+- skills and agent playbooks;
+- dependency-free scripts;
+- workflow templates;
+- adapter and receipt examples;
+- schemas;
+- privacy-safe evidence rules;
+- sanitized proof records.
+
+Private adapters belong in app repos or secrets. They provide concrete project paths, schemes, bundle identifiers, signing values, runner labels, device choices, fixture commands, and screenshot/evidence policy.
 
 ## Repository Shape
 
@@ -21,7 +64,7 @@ The public kit contains reusable patterns only: skills, scripts, templates, rece
 - `scripts/` - Generic helper scripts that must not contain app-specific values.
 - `templates/` - Reusable workflow and config templates.
 
-## Install and Validate
+## Install And Validate
 
 Apple Agent Kit v0 is source-first. Start with:
 
@@ -30,8 +73,6 @@ git clone https://github.com/neonwatty/apple-agent-kit.git
 cd apple-agent-kit
 python3 scripts/validate-release.py
 ```
-
-See [Install and Reuse](docs/install.md) for Codex and Claude Code validation paths, including local plugin validation and source-checkout testing.
 
 ## v0 Commands
 
