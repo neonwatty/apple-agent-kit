@@ -33,11 +33,12 @@ See [Install and Reuse](docs/install.md) for Codex and Claude Code validation pa
 
 ## Proof-Backed Adoption
 
-Current public proof records show the eligibility path working across macOS and iOS app repos:
+Current public proof records show the eligibility path working across macOS and iOS app repos, plus the first sanitized manual remote PR session proof:
 
 - [Foil macOS CI Eligibility Proof](docs/proof-records/foil-macos-ci-eligibility-2026-06-25.md)
 - [Foil iOS CI Eligibility Proof](docs/proof-records/foil-ios-ci-eligibility-2026-06-25.md)
 - [PRCard iOS CI Eligibility Proof](docs/proof-records/prcard-ios-ci-eligibility-2026-06-27.md)
+- [PRCard Manual Remote PR Session Proof](docs/proof-records/prcard-manual-remote-pr-session-2026-06-29.md)
 
 For the source-backed capability map, adoption summary, next-step recommendation, and landing-page plan, see [Apple Agent Kit Positioning And Landing Page Plan](docs/positioning-and-landing-page.md).
 
