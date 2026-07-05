@@ -40,6 +40,7 @@ Current public proof records show the eligibility path working across macOS and 
 - [Foil iOS CI Eligibility Proof](docs/proof-records/foil-ios-ci-eligibility-2026-06-25.md)
 - [PRCard iOS CI Eligibility Proof](docs/proof-records/prcard-ios-ci-eligibility-2026-06-27.md)
 - [PRCard Manual Remote PR Session Proof](docs/proof-records/prcard-manual-remote-pr-session-2026-06-29.md)
+- [PRCard iOS Physical-Device Readiness Proof](docs/proof-records/prcard-ios-physical-readiness-2026-07-05.md)
 
 For the source-backed capability map, adoption summary, next-step recommendation, and landing-page plan, see [Apple Agent Kit Positioning And Landing Page Plan](docs/positioning-and-landing-page.md).
 
