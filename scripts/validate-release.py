@@ -127,6 +127,21 @@ def load_json(path: str) -> dict:
     return value
 
 
+def conditional_matches_receipt(conditional: dict, receipt: dict) -> bool:
+    condition = conditional.get("if", {})
+    required = condition.get("required", [])
+    properties = condition.get("properties", {})
+    if not isinstance(required, list) or not isinstance(properties, dict):
+        return False
+    for key in required:
+        key_schema = properties.get(key, {})
+        if not isinstance(key_schema, dict) or "const" not in key_schema:
+            return False
+        if receipt.get(key) != key_schema["const"]:
+            return False
+    return True
+
+
 def find_mode_conditional(schema: dict, mode: str) -> dict:
     for conditional in schema.get("allOf", []):
         if not isinstance(conditional, dict):
@@ -141,26 +156,60 @@ def find_mode_conditional(schema: dict, mode: str) -> dict:
     fail(f"iOS physical-device receipt schema must define {mode} conditional policy")
 
 
-def evaluate_mode_conditional(schema: dict, receipt: dict) -> list[str]:
+def evaluate_applicable_conditionals(schema: dict, receipt: dict) -> list[str]:
     mode = receipt.get("mode")
     if not isinstance(mode, str):
         return ["receipt.mode must be a string for targeted schema policy checks"]
-    conditional = find_mode_conditional(schema, mode)
-    then = conditional.get("then", {})
     policy_errors: list[str] = []
-    for section_name, section_schema in then.get("properties", {}).items():
-        if not isinstance(section_schema, dict):
+    matched_any = False
+    for conditional in schema.get("allOf", []):
+        if not isinstance(conditional, dict) or not conditional_matches_receipt(conditional, receipt):
             continue
-        section_value = receipt.get(section_name)
-        if not isinstance(section_value, dict):
-            policy_errors.append(f"{section_name} must be an object for {mode} schema policy")
-            continue
-        for key in section_schema.get("required", []):
-            if key not in section_value:
-                policy_errors.append(f"{section_name}.{key} is required by {mode} schema policy")
-        for key, key_schema in section_schema.get("properties", {}).items():
-            if isinstance(key_schema, dict) and "const" in key_schema and section_value.get(key) != key_schema["const"]:
-                policy_errors.append(f"{section_name}.{key} must be {key_schema['const']!r} by {mode} schema policy")
+        matched_any = True
+        then = conditional.get("then", {})
+        for section_name, section_schema in then.get("properties", {}).items():
+            if not isinstance(section_schema, dict):
+                continue
+            section_value = receipt.get(section_name)
+            if section_schema.get("type") == "array" or "items" in section_schema:
+                if not isinstance(section_value, list):
+                    policy_errors.append(f"{section_name} must be an array for {mode} schema policy")
+                    continue
+                item_schema = section_schema.get("items", {})
+                if not isinstance(item_schema, dict):
+                    continue
+                for index, item_value in enumerate(section_value):
+                    item_path = f"{section_name}[{index}]"
+                    if not isinstance(item_value, dict):
+                        policy_errors.append(f"{item_path} must be an object for {mode} schema policy")
+                        continue
+                    for key in item_schema.get("required", []):
+                        if key not in item_value:
+                            policy_errors.append(f"{item_path}.{key} is required by {mode} schema policy")
+                    for key, key_schema in item_schema.get("properties", {}).items():
+                        if isinstance(key_schema, dict) and "const" in key_schema and item_value.get(key) != key_schema["const"]:
+                            policy_errors.append(f"{item_path}.{key} must be {key_schema['const']!r} by {mode} schema policy")
+                continue
+            if not isinstance(section_value, dict):
+                policy_errors.append(f"{section_name} must be an object for {mode} schema policy")
+                continue
+            for key in section_schema.get("required", []):
+                if key not in section_value:
+                    policy_errors.append(f"{section_name}.{key} is required by {mode} schema policy")
+            for key, key_schema in section_schema.get("properties", {}).items():
+                if isinstance(key_schema, dict) and "const" in key_schema and section_value.get(key) != key_schema["const"]:
+                    policy_errors.append(f"{section_name}.{key} must be {key_schema['const']!r} by {mode} schema policy")
+                if isinstance(key_schema, dict) and "allOf" in key_schema:
+                    item_values = section_value.get(key)
+                    if not isinstance(item_values, list):
+                        policy_errors.append(f"{section_name}.{key} must be an array for {mode} schema policy")
+                        continue
+                    for contains_schema in key_schema.get("allOf", []):
+                        expected_item = contains_schema.get("contains", {}).get("const") if isinstance(contains_schema, dict) else None
+                        if expected_item is not None and expected_item not in item_values:
+                            policy_errors.append(f"{section_name}.{key} must include {expected_item!r} by {mode} schema policy")
+    if not matched_any:
+        find_mode_conditional(schema, mode)
     return policy_errors
 
 
@@ -297,6 +346,35 @@ def check_cli() -> None:
         fail("physical-device adapter validation must reject stale adapters without physicalDevice")
     if "iOS physical-device adapter contract failed" not in stale_adapter.stderr:
         fail("physical-device adapter validation must print the stale adapter remediation message")
+    try:
+        stale_adapter_payload = json.loads(stale_adapter.stdout)
+    except json.JSONDecodeError as exc:
+        fail(f"physical-device adapter validation must emit JSON for stale adapters: {exc}")
+    if "path" in stale_adapter_payload:
+        fail("physical-device adapter validation must not publish resolved adapter paths on contract failures")
+    with tempfile.TemporaryDirectory(prefix="aak-missing-adapter-") as missing_adapter_dir:
+        missing_adapter_path = Path(missing_adapter_dir) / "private-adapter.json"
+        missing_adapter = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                str(missing_adapter_path),
+                "--mode",
+                "readiness",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_adapter.returncode == 0:
+        fail("physical-device adapter validation must reject missing adapters")
+    missing_adapter_output = missing_adapter.stdout + missing_adapter.stderr
+    if str(missing_adapter_path) in missing_adapter_output or str(missing_adapter_path.resolve()) in missing_adapter_output:
+        fail("physical-device adapter validation must not publish missing adapter paths")
     run(["python3", "scripts/aak.py", "validate-ios-physical-device-receipt", "templates/ios-physical-device.receipt.example.json", "--json"])
     run([
         "python3",
@@ -326,9 +404,9 @@ def check_cli() -> None:
     ])
     physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
     physical_smoke_receipt = load_json("templates/ios-physical-device-smoke.receipt.example.json")
-    if evaluate_mode_conditional(physical_receipt_schema, physical_receipt):
+    if evaluate_applicable_conditionals(physical_receipt_schema, physical_receipt):
         fail("physical-device readiness fixture must satisfy readiness schema policy")
-    smoke_schema_errors = evaluate_mode_conditional(physical_receipt_schema, physical_smoke_receipt)
+    smoke_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_smoke_receipt)
     if smoke_schema_errors:
         fail("physical-device smoke fixture must satisfy smoke schema policy: " + "; ".join(smoke_schema_errors))
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_alias:
@@ -485,8 +563,100 @@ def check_cli() -> None:
         fail("physical-device smoke receipts must reject WDA attempts until WDA evidence policy exists")
     modified = json.loads(json.dumps(physical_smoke_receipt))
     modified["target"]["wdaAttempted"] = True
-    if not evaluate_mode_conditional(physical_receipt_schema, modified):
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
         fail("physical-device schema policy must reject smoke WDA attempts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_smoke_attempts:
+        modified = json.loads(json.dumps(physical_smoke_receipt))
+        modified["target"]["installAttempted"] = False
+        modified["target"]["launchAttempted"] = False
+        json.dump(modified, bad_smoke_attempts)
+        bad_smoke_attempts.flush()
+        smoke_attempts = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_smoke_attempts.name,
+                "--mode",
+                "smoke",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if smoke_attempts.returncode == 0:
+        fail("physical-device smoke receipts must reject succeeded receipts without install and launch attempts")
+    modified = json.loads(json.dumps(physical_smoke_receipt))
+    modified["target"]["installAttempted"] = False
+    modified["target"]["launchAttempted"] = False
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded smoke receipts without install and launch attempts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_smoke_command:
+        modified = json.loads(json.dumps(physical_smoke_receipt))
+        modified["commands"][0]["result"] = "failed"
+        modified["commands"][0]["exitCode"] = 1
+        json.dump(modified, bad_smoke_command)
+        bad_smoke_command.flush()
+        smoke_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_smoke_command.name,
+                "--mode",
+                "smoke",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if smoke_command.returncode == 0:
+        fail("physical-device smoke receipts must reject succeeded receipts with failed commands")
+    modified = json.loads(json.dumps(physical_smoke_receipt))
+    modified["commands"][0]["result"] = "failed"
+    modified["commands"][0]["exitCode"] = 1
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded smoke receipts with failed commands")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_smoke_events:
+        modified = json.loads(json.dumps(physical_smoke_receipt))
+        modified["evidence"]["expectedEvents"] = [
+            event
+            for event in modified["evidence"]["expectedEvents"]
+            if event not in {"approved-app-installed", "approved-app-launched"}
+        ]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, bad_smoke_events)
+        bad_smoke_events.flush()
+        smoke_events = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_smoke_events.name,
+                "--mode",
+                "smoke",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if smoke_events.returncode == 0:
+        fail("physical-device smoke receipts must reject succeeded receipts without install and launch evidence events")
+    modified = json.loads(json.dumps(physical_smoke_receipt))
+    modified["evidence"]["expectedEvents"] = [
+        event
+        for event in modified["evidence"]["expectedEvents"]
+        if event not in {"approved-app-installed", "approved-app-launched"}
+    ]
+    modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded smoke receipts without install and launch evidence events")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_smoke_screenshot_policy:
         modified = json.loads(json.dumps(physical_smoke_receipt))
         modified["privacy"]["screenshots"] = "sterile-only"
@@ -511,7 +681,7 @@ def check_cli() -> None:
         fail("physical-device smoke receipts must reject screenshot policy until sterile screenshot policy is promoted")
     modified = json.loads(json.dumps(physical_smoke_receipt))
     modified["privacy"]["screenshots"] = "sterile-only"
-    if not evaluate_mode_conditional(physical_receipt_schema, modified):
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
         fail("physical-device schema policy must reject smoke screenshot policy")
     run([
         "python3",
