@@ -234,6 +234,31 @@ def check_cli() -> None:
             "readiness",
             "--json",
         ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as stale_physical_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified.pop("physicalDevice", None)
+        json.dump(modified, stale_physical_adapter)
+        stale_physical_adapter.flush()
+        stale_adapter = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                stale_physical_adapter.name,
+                "--mode",
+                "readiness",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if stale_adapter.returncode == 0:
+        fail("physical-device adapter validation must reject stale adapters without physicalDevice")
+    if "iOS physical-device adapter contract failed" not in stale_adapter.stderr:
+        fail("physical-device adapter validation must print the stale adapter remediation message")
     run(["python3", "scripts/aak.py", "validate-ios-physical-device-receipt", "templates/ios-physical-device.receipt.example.json", "--json"])
     run([
         "python3",

@@ -1801,6 +1801,41 @@ def command_prepare_ios_physical_device(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_validate_ios_physical_device_adapter(args: argparse.Namespace) -> int:
+    message = (
+        "iOS physical-device adapter contract failed; refresh the private adapter secret "
+        "or checked-in adapter before dispatching this lane"
+    )
+    adapter_path = Path(args.adapter).expanduser().resolve()
+    adapter, errors = load_and_validate_adapter(adapter_path)
+    plan: dict[str, Any] = {}
+    if adapter is not None:
+        plan, plan_errors = build_ios_physical_device_plan(adapter, mode=args.mode)
+        errors.extend(plan_errors)
+
+    if errors:
+        eprint(message)
+        if args.json:
+            emit_json({"ok": False, "path": str(adapter_path), "message": message, "errors": errors})
+        else:
+            for error in errors:
+                eprint(f"error: {error}")
+        return 1
+
+    if args.json:
+        emit_json({
+            "ok": True,
+            "mode": plan.get("mode"),
+            "deviceAlias": plan.get("deviceAlias"),
+            "commandField": plan.get("commandField"),
+            "receiptPathConfigured": bool(plan.get("receiptPath")),
+            "artifactCount": len(plan.get("artifactPaths") or []),
+        })
+    else:
+        print(f"valid iOS physical-device adapter: {plan.get('deviceAlias')}")
+    return 0
+
+
 def iter_repo_files(repo: Path) -> list[Path]:
     files: list[Path] = []
     for path in repo.rglob("*"):
@@ -2664,6 +2699,20 @@ def build_parser() -> argparse.ArgumentParser:
     fixture_prepare_parser.add_argument("--platform", choices=["macos", "ios"], default="macos", help="Fixture platform to prepare.")
     fixture_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     fixture_prepare_parser.set_defaults(func=command_prepare_fixture_ui_smoke)
+
+    physical_adapter_parser = subparsers.add_parser(
+        "validate-ios-physical-device-adapter",
+        help="Validate the physical-device-specific adapter contract.",
+    )
+    physical_adapter_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
+    physical_adapter_parser.add_argument(
+        "--mode",
+        choices=["readiness", "smoke"],
+        default="readiness",
+        help="Physical-device command mode to validate.",
+    )
+    physical_adapter_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    physical_adapter_parser.set_defaults(func=command_validate_ios_physical_device_adapter)
 
     physical_prepare_parser = subparsers.add_parser(
         "prepare-ios-physical-device",
