@@ -30,6 +30,7 @@ See [Install and Reuse](docs/install.md) for Codex and Claude Code validation pa
 | `xcresult` proof | Assert the expected XCTest or UI smoke method actually appeared in result-bundle output. | Emits sanitized counts and assertion results, not raw bundle internals. |
 | Runner health | Check self-hosted Mac runner readiness. | Runner labels and host details stay private; no product or device work. |
 | Manual remote PR session | Request exact-SHA work from a private Mac through a pull-based artifact contract. | Public workflow creates a validated request only; private adapters decide what runs. |
+| iOS physical device | Manually prepare an approved preview-device readiness or smoke run through a private adapter. | Requires exact approval input and private approval reference; no device identifiers, raw inventories, screenshots, or app data in public evidence. |
 
 ## Proof-Backed Adoption
 
@@ -93,19 +94,22 @@ bash templates/fixture-ui-smoke-command.example.sh
 python3 scripts/aak.py validate-fixture-ui-smoke-receipt templates/fixture-ui-smoke.receipt.example.json --json
 python3 scripts/aak.py validate-fixture-ui-smoke-receipt templates/ios-simulator-fixture-ui-smoke.receipt.example.json --json
 python3 scripts/aak.py hash-artifact artifacts/fixture-ui-smoke/fixture.log --json
+python3 scripts/aak.py prepare-ios-physical-device --adapter templates/adapter.example.json --script /tmp/aak-ios-physical-device.sh --approval ios-physical-device --approval-ref example-approval-001 --mode readiness --json
+python3 scripts/aak.py validate-ios-physical-device-receipt templates/ios-physical-device.receipt.example.json --json
 python3 scripts/aak.py validate-manual-remote-job templates/manual-remote-pr-session.job-request.example.json --json
 python3 scripts/aak.py validate-manual-remote-receipt templates/manual-remote-pr-session.receipt.example.json --json
 ```
 
 These commands do not install apps, boot simulators, start WDA, launch host apps, dispatch CI workflows, or touch physical devices.
 
-The rendered workflow set includes device-free eligibility templates:
+The rendered workflow set includes eligibility, fixture, runner-health, manual remote, and gated physical-device templates:
 
 - `macos-runner-health.yml` checks a specific Mac runner on demand.
 - `macos-ci-eligibility.yml` validates a private adapter, renders reusable workflows into scratch space, and checks Xcode readiness without building or testing the product.
 - `macos-fixture-ui-smoke.yml` manually runs a private sterile fixture smoke command, removes stale receipts, validates its receipt and listed artifact hashes, and uploads only receipt-validated allowlisted evidence, including failure evidence when the private command writes a valid failed receipt during that run.
 - `ios-ci-eligibility.yml` validates a private iOS adapter, renders reusable workflows into scratch space, checks Xcode readiness, and inventories simulators without building, testing, booting, installing, launching, screenshotting, or touching physical devices. Use `check-xcode --adapter <adapter> --platform ios --require-simulator-destination --json` when an adoption proof should fail on an unavailable configured simulator destination.
 - `ios-simulator-fixture-ui-smoke.yml` manually runs a private sterile simulator fixture command, removes stale receipts, validates its receipt and listed artifact hashes, and uploads only receipt-validated allowlisted evidence, including failure evidence when the private command writes a valid failed receipt during that run.
+- `ios-physical-device.yml` manually prepares a private physical-device readiness or smoke command, requires the exact `ios-physical-device` approval input plus a private approval reference, validates the sanitized receipt and listed artifact hashes, and uploads only receipt-validated allowlisted evidence.
 
 Bind the self-hosted Mac lanes with private `ci.macosRunnerLabels`; keep physical iPhone workflows behind a separate approval gate.
 
@@ -116,6 +120,8 @@ Use `hash-artifact` from private smoke scripts when writing receipt artifact met
 Use `assert-xcresult` after Xcode test runs to turn the result bundle into a proof: require a passing status, assert the expected XCTest or UI smoke method appeared in `xcresulttool` output, and emit only sanitized counts and assertion results. Expected tests may be method names like `testFixtureViewAppears` or full XCTest identifiers like `FixtureUITests/FixtureUITests/testFixtureViewAppears`; matching is exact on path components, not loose substrings. The command accepts either `--path path/to/TestResults.xcresult` for live CI or `--summary-json` for sterile parser fixtures and saved parser input.
 
 See [Adopting the macOS CI Eligibility Lane](docs/adopting-macos-ci-eligibility.md), [Adopting macOS Fixture UI Smoke](docs/adopting-macos-fixture-ui-smoke.md), [Adopting the iOS CI Eligibility Lane](docs/adopting-ios-ci-eligibility.md), [Adopting iOS Simulator Fixture UI Smoke](docs/adopting-ios-simulator-fixture-ui-smoke.md), [Self-Hosted Runner Scope and Onboarding](docs/self-hosted-runner-scope-onboarding.md), the [Dedicated Mac Runner-Health Checklist](docs/dedicated-mac-runner-health-checklist.md), and the [Private Adapter Rollout Checklist](docs/private-adapter-rollout-checklist.md) for a repeatable public/private adoption path. Public proof records are indexed in [Proof Records](docs/proof-records/index.md).
+
+For approved preview-device work, start with [Adopting iOS Physical Device](docs/adopting-ios-physical-device.md). The first reusable rung is readiness proof: resolve the approved device, check lock/readiness and Automation Mode, and emit a sanitized receipt without install, launch, WDA/Appium, screenshots, or raw inventories. Physical-device adapters must pin `ci.appleAgentKitRef` to a reviewed AAK commit and use opaque sanitized approval references. Promote to physical smoke only after readiness receipts are repeatable.
 
 For manually requested remote Mac checks from a PR, see [Manual Remote PR Session](docs/manual-remote-pr-session.md). The public workflow only emits a validated pull-queue job request; private adapters decide which host accepts it, which commands run, whether an app launch is allowed, and whether a local Codex-assisted manual testing session is created.
 
@@ -141,4 +147,4 @@ See [docs/adapter-contract.md](docs/adapter-contract.md).
 
 ## Status
 
-This repo is at v0 dry-run stage. Physical runner and iPhone workflows should be validated only through private adapters and explicit operator approval.
+This repo is at v0 dry-run stage. Physical runner and iPhone workflows should be validated only through private adapters, manual dispatch, exact approval input, and explicit private approval references.

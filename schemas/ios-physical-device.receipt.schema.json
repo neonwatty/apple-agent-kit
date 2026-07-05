@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/apple-agent-kit/ios-physical-device.receipt.schema.json",
+  "title": "Apple Agent Kit iOS Physical Device Receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "readiness" }
+        },
+        "required": ["mode"]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["installAttempted", "launchAttempted", "wdaAttempted"],
+            "properties": {
+              "installAttempted": { "const": false },
+              "launchAttempted": { "const": false },
+              "wdaAttempted": { "const": false }
+            }
+          },
+          "privacy": {
+            "type": "object",
+            "required": ["screenshots"],
+            "properties": {
+              "screenshots": { "const": "none" }
+            }
+          }
+        },
+        "required": ["target", "privacy"]
+      }
+    }
+  ],
+  "required": [
+    "schemaVersion",
+    "kind",
+    "adapter",
+    "startedAt",
+    "completedAt",
+    "result",
+    "mode",
+    "approval",
+    "target",
+    "preflight",
+    "commands",
+    "evidence",
+    "privacy",
+    "strongestAttemptedDisproof"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "ios-physical-device/v1" },
+    "kind": { "const": "ios-physical-device.receipt" },
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "platform"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "platform": { "const": "ios" }
+      }
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "completedAt": { "type": "string", "format": "date-time" },
+    "result": { "enum": ["succeeded", "failed", "canceled", "skipped", "timed-out"] },
+    "mode": { "enum": ["readiness", "smoke"] },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "approvalRef"],
+      "properties": {
+        "mode": { "const": "explicit-private-approval" },
+        "approvalRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]{1,128}$" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceAlias",
+        "bundleIdentifier",
+        "physicalDeviceActions",
+        "installAttempted",
+        "launchAttempted",
+        "wdaAttempted"
+      ],
+      "properties": {
+        "deviceAlias": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+        "bundleIdentifier": { "type": "string", "minLength": 1 },
+        "physicalDeviceActions": { "const": true },
+        "installAttempted": { "type": "boolean" },
+        "launchAttempted": { "type": "boolean" },
+        "wdaAttempted": { "type": "boolean" }
+      }
+    },
+    "preflight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "xcodeAvailable",
+        "devicectlAvailable",
+        "deviceResolved",
+        "deviceLocked",
+        "automationModeReady"
+      ],
+      "properties": {
+        "xcodeAvailable": { "type": "boolean" },
+        "devicectlAvailable": { "type": "boolean" },
+        "deviceResolved": { "type": "boolean" },
+        "deviceLocked": { "type": "boolean" },
+        "automationModeReady": { "type": "boolean" }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "class", "summary", "durationSeconds", "exitCode", "result"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+          "class": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+          "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+          "durationSeconds": { "type": "number", "minimum": 0 },
+          "exitCode": { "type": "integer" },
+          "result": { "enum": ["succeeded", "failed", "canceled", "skipped", "timed-out"] }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expectedEvents", "observedEventCount", "artifacts", "withheld"],
+      "properties": {
+        "expectedEvents": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "observedEventCount": { "type": "integer", "minimum": 0 },
+        "artifacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/artifact" }
+        },
+        "withheld": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/withheldArtifact" }
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["screenshots", "rawAccessibilityTrees", "redactSecrets", "assertions"],
+      "properties": {
+        "screenshots": { "enum": ["none", "sterile-only"] },
+        "rawAccessibilityTrees": { "const": false },
+        "redactSecrets": { "const": true },
+        "assertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "strongestAttemptedDisproof": { "type": "string", "minLength": 1, "maxLength": 500 }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "path", "sha256", "sizeBytes"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "anyOf": [
+              { "pattern": "^/" },
+              { "pattern": "^~" },
+              { "pattern": "(^|/)\\.\\.(/|$)" },
+              { "pattern": "[*?\\[\\]{}!]" }
+            ]
+          }
+        },
+        "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "sizeBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "withheldArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "reason"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

@@ -26,10 +26,14 @@ The v0 command entrypoint is `scripts/aak.py`. It is intentionally dependency-fr
 - `validate-fixture-ui-smoke-receipt`
 - `validate-manual-remote-job`
 - `validate-manual-remote-receipt`
+- `prepare-ios-physical-device`
+- `validate-ios-physical-device-receipt`
 
 The device-free self-hosted Mac runner-health, macOS eligibility, and macOS fixture UI smoke templates render from `ci.macosRunnerLabels`. The iOS eligibility and iOS simulator fixture templates default to a hosted macOS runner from `ci.macosRunner`. Keep these separate from physical iOS runner labels so an eligibility check does not imply install, WDA, screenshots, app launch, UI smoke, simulator boot, or physical-device smoke.
 
 The macOS and iOS simulator fixture UI smoke templates are manual-dispatch only. They read the private adapter from `APPLE_AGENT_KIT_ADAPTER_JSON`, require an exact `fixture-ui-smoke` approval input, remove any pre-existing receipt at the configured path, run the private fixture command, validate the receipt even after a failed smoke command, and upload adapter-allowlisted evidence only when receipt validation succeeds. This keeps failures diagnosable when the private command emits a valid failed receipt during the current run without bypassing the privacy gate. The iOS simulator lane uses `platforms.ios.simulatorDestination` and still forbids physical-device actions.
+
+The iOS physical-device template is also manual-dispatch only. It reads the private adapter, requires an exact `ios-physical-device` approval input plus a private approval reference, prepares only the adapter-selected readiness or smoke command, removes stale receipts, validates the sanitized physical-device receipt, and uploads only adapter-allowlisted evidence whose hashes match. The first reusable rung is readiness proof; install, launch, WDA/Appium, screenshots, and UI smoke are separate private promotions.
 
 Manual Remote PR Session is the first pull-based remote hardware contract. Its public workflow validates a PR/SHA request and uploads a job-request artifact. Private pollers and adapters make all execution decisions, including host acceptance, checkout path, command allowlist, app launch, Codex-session bridge, artifact policy, and receipt publication.
 
@@ -49,7 +53,7 @@ Manual Remote PR Session is the first pull-based remote hardware contract. Its p
 
 The public kit reads a repo-local adapter file and validates that required values exist before running commands. The adapter is the only place that should name a product, a real device, a runner label, a team ID, or a secret.
 
-The kit supports dry runs first. Commands that touch physical devices, install apps, start WDA, dispatch self-hosted workflows, or interact with host apps require explicit user approval in the calling workflow and are out of scope for v0.
+The kit supports dry runs first. Commands that touch physical devices, install apps, start WDA, dispatch self-hosted workflows, or interact with host apps require explicit user approval in the calling workflow and private adapter binding. In v0, the public kit prepares and validates those contracts; private repos own the actual hardware action.
 
 ## Evidence Model
 
@@ -76,5 +80,6 @@ The expected private validation path is:
 3. macOS fixture UI smoke against a sterile app or demo mode.
 4. iOS simulator smoke on a sample iOS app.
 5. Self-hosted Mac runner preflight on a LAN Mac Mini, with no physical-device actions.
-6. Physical iPhone smoke on a preview device, only after separate approval.
-7. Audit generated receipts for usefulness and leakage.
+6. Physical iPhone readiness on a preview device, only after separate approval.
+7. Physical iPhone smoke on a preview device, only after readiness receipts are repeatable and a separate approval covers install, launch, UI smoke, screenshots, or WDA/Appium.
+8. Audit generated receipts for usefulness and leakage.

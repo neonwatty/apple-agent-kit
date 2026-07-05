@@ -6,7 +6,7 @@ Use this checklist when applying Apple Agent Kit to a private Apple app repo. Ke
 
 - Repo:
 - Platform: macOS / iOS / both
-- Lane: runner health / macOS CI eligibility / iOS CI eligibility / macOS fixture UI smoke / iOS simulator fixture UI smoke / simulator CI / physical device
+- Lane: runner health / macOS CI eligibility / iOS CI eligibility / macOS fixture UI smoke / iOS simulator fixture UI smoke / simulator CI / physical-device readiness / physical-device smoke
 - Approved hardware binding:
 - Explicit exclusions:
 - Dedicated runner-health checklist, if applicable:
@@ -25,6 +25,7 @@ Use this checklist when applying Apple Agent Kit to a private Apple app repo. Ke
 - Scheme names are correct.
 - Runner labels are private and specific.
 - Physical device labels stay separate from Mac runner labels.
+- `ci.appleAgentKitRef` is pinned to the reviewed Apple Agent Kit commit when physical-device lanes are configured.
 - Secrets and signing values are not committed.
 - Fixture UI smoke fields are present when the lane needs GUI evidence:
   - `automation.fixtureBundleIdentifier`
@@ -33,6 +34,15 @@ Use this checklist when applying Apple Agent Kit to a private Apple app repo. Ke
   - `automation.allowedEvidence`
   - `automation.fixtureReceiptPath`
   - `automation.allowedArtifactGlobs`
+- Physical-device fields are present when the lane touches a preview iPhone:
+  - `platforms.ios.physicalDeviceName`
+  - `platforms.ios.bundleIdentifier`
+  - `physicalDevice.deviceAlias`
+  - `physicalDevice.readinessCommand`
+  - `physicalDevice.smokeCommand`, only after readiness proof is repeatable
+  - `physicalDevice.receiptPath`
+  - `physicalDevice.allowedEvidence`
+  - `physicalDevice.allowedArtifactGlobs`
 - Privacy policy is present:
   - `redactSecrets`
   - `rawAccessibilityTrees`
@@ -53,11 +63,16 @@ Record:
 - Render receipt path:
 - Render receipt reports `"physical_device_actions": false`:
 - iOS simulator fixture command exports the expected simulator destination:
+- iOS physical-device command exports only private adapter values and a sanitized device alias:
 - Installed workflow YAML parse result:
 - Forbidden-command scan result:
 - Fixture UI smoke receipt path, if applicable:
 - Fixture target is sterile and not a personal app:
 - Fixture log evidence has bounded time window and sanitized content:
+- Physical-device receipt path, if applicable:
+- Physical-device approval reference recorded:
+- Physical-device approval reference is an opaque sanitized identifier:
+- Raw device inventory, UDID, serial, host identity, local paths, screenshots, and raw accessibility trees withheld:
 
 ## Private PR
 
@@ -88,6 +103,13 @@ Record:
   - Screenshots allowed by policy:
   - Raw private accessibility trees withheld:
   - Non-fixture apps excluded:
+- Physical-device proof, if applicable:
+  - Manual-dispatch-only workflow:
+  - Exact approval input:
+  - Private approval reference:
+  - Sanitized device alias:
+  - Device identifiers withheld:
+  - Install, launch, WDA/Appium, UI test, and screenshot attempts accurately recorded:
 
 ## Completion Gate
 

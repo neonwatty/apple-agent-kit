@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-05T00:00:00Z",
+  "completedAt": "2026-07-05T00:01:00Z",
+  "result": "succeeded",
+  "mode": "readiness",
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": false,
+    "launchAttempted": false,
+    "wdaAttempted": false
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-readiness",
+      "class": "ios-physical-readiness",
+      "summary": "Resolved approved preview device and verified readiness without install or launch",
+      "durationSeconds": 12,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked"
+    ],
+    "observedEventCount": 4,
+    "artifacts": [
+      {
+        "label": "sanitized-physical-readiness-log",
+        "path": "artifacts/ios-physical-device/readiness.log",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "sizeBytes": 512
+      }
+    ],
+    "withheld": [
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private identifiers"
+      },
+      {
+        "label": "screenshots",
+        "reason": "physical-device readiness proof does not require screenshots"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "No UDID, serial number, device name, hostname, or local path was published.",
+      "No app install, app launch, WDA session, or screenshot was attempted.",
+      "Raw device inventory and command logs were withheld."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked explicit approval, approved device alias resolution, lock status, Automation Mode readiness, and absence of install, launch, WDA, screenshot, or raw inventory evidence."
+}

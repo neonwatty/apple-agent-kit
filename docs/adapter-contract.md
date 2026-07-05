@@ -28,6 +28,7 @@ The recommended file name is `.apple-agent-kit.json` for machine-readable use. Y
     }
   },
   "ci": {
+    "appleAgentKitRef": "0123456789abcdef0123456789abcdef01234567",
     "macosRunner": "macos-15",
     "macosRunnerLabels": ["self-hosted", "macOS", "apple-agent-kit"],
     "physicalRunnerLabels": ["self-hosted", "macOS", "ios-physical"]
@@ -42,6 +43,18 @@ The recommended file name is `.apple-agent-kit.json` for machine-readable use. Y
       "artifacts/fixture-ui-smoke/fixture-ui-smoke.receipt.json",
       "artifacts/fixture-ui-smoke/*.log",
       "artifacts/fixture-ui-smoke/*.png"
+    ]
+  },
+  "physicalDevice": {
+    "deviceAlias": "preview-iphone",
+    "readinessCommand": "make ios-device-readiness",
+    "smokeCommand": "make ios-device-smoke",
+    "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
+    "allowedEvidence": ["result-bundles", "hashes"],
+    "allowedArtifactGlobs": [
+      "artifacts/ios-physical-device/ios-physical-device.receipt.json",
+      "artifacts/ios-physical-device/*.log",
+      "artifacts/ios-physical-device/*.xcresult"
     ]
   },
   "privacy": {
@@ -87,6 +100,7 @@ Review rendered workflows before copying them into a private repository.
 - `ci.macosRunner` is for hosted or generic macOS CI templates that use a single `runs-on` value.
 - `ci.macosRunnerLabels` is for self-hosted Mac runner-health workflows that use label arrays.
 - `ci.physicalRunnerLabels` is for physical iOS workflows and should stay separate from device-free Mac runner health checks.
+- `ci.appleAgentKitRef` is a pinned Apple Agent Kit commit SHA. It is required when `physicalDevice` is configured so a private physical-device runner does not execute mutable public `main` code.
 
 ## Fixture UI Smoke Fields
 
@@ -106,6 +120,41 @@ Use `check-xcode --adapter .apple-agent-kit.json --platform ios --json` to summa
 Use `templates/fixture-ui-smoke.receipt.example.json` or `templates/ios-simulator-fixture-ui-smoke.receipt.example.json` when recording a fixture smoke proof. Keep filled receipts private if they include product-specific paths, log excerpts, bundle identifiers, result bundle internals, or screenshots.
 
 Use `templates/fixture-ui-smoke-command.example.sh` as a private-repo starting point for writing the receipt and sanitized log artifact. Replace only the probe section with app-specific fixture automation; keep raw accessibility trees, host paths, account data, and non-fixture screenshots out of the receipt.
+
+## iOS Physical Device Fields
+
+The optional `physicalDevice` object describes manual, explicit-approval work against a private preview device. It is inert until a private workflow or operator runs `prepare-ios-physical-device`.
+
+- `physicalDevice.deviceAlias` is a sanitized alias for receipts. It is not a device name, UDID, serial number, or hostname.
+- `physicalDevice.readinessCommand` is the private command that proves Xcode, `devicectl`, approved-device resolution, lock/readiness state, and Automation Mode without installing or launching the app.
+- `physicalDevice.smokeCommand` is the private command for the next rung after readiness, such as approved install, launch, XCTest, or UI smoke. Keep it absent or unused until readiness receipts are repeatable.
+- `physicalDevice.receiptPath` is the relative path where the private command writes the validated physical-device receipt.
+- `physicalDevice.allowedEvidence` lists evidence classes allowed by policy, such as `result-bundles`, `hashes`, or `sterile-screenshots`.
+- `physicalDevice.allowedArtifactGlobs` is the relative allowlist uploaded by the manual physical-device workflow.
+
+For physical-device work, `platforms.ios.physicalDeviceName` and `platforms.ios.bundleIdentifier` stay private. `prepare-ios-physical-device` exports those values to the private command but does not print them in JSON output.
+
+Use:
+
+```bash
+python3 scripts/aak.py prepare-ios-physical-device \
+  --adapter .apple-agent-kit.json \
+  --script /tmp/aak-ios-physical-device.sh \
+  --approval ios-physical-device \
+  --approval-ref private-approval-001 \
+  --mode readiness \
+  --json
+
+python3 scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --verify-artifacts \
+  --json
+```
+
+Use `templates/ios-physical-device.receipt.example.json` when recording readiness proof. Keep filled receipts private if they include product-specific bundle identifiers, artifact paths, or evidence summaries.
+
+Approval references must be opaque sanitized identifiers, not URLs, ticket titles, account names, or prose.
 
 ## Manual Remote PR Session Fields
 
