@@ -78,6 +78,21 @@ The receipt must include the selected `mode`. Workflow validation passes both th
 
 The workflow validates the adapter, prepares the physical-device command, checks Xcode readiness without device action, removes any pre-existing receipt at the configured path, runs only the private adapter command, validates the receipt and adapter-allowlisted artifact hashes even after a failed command, and uploads only verified evidence.
 
+If the private command needs signing, provisioning, build flags, product service credentials, or other app-specific environment, declare them in `physicalDevice.privateEnv` before rendering workflows. AAK renders those values only on the `Run iOS physical-device command` step. This keeps downstream workflows re-renderable without hardcoding app-specific secret names or runner assumptions into Apple Agent Kit.
+
+Example:
+
+```json
+{
+  "physicalDevice": {
+    "privateEnv": {
+      "EXAMPLE_SIGNING_TEAM": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",
+      "EXAMPLE_XCODEBUILD_EXTRA_ARGS": "-allowProvisioningUpdates"
+    }
+  }
+}
+```
+
 ## Adapter Contract Guard
 
 Validate the private physical-device adapter contract before dispatching readiness:

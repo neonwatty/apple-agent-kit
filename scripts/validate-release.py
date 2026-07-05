@@ -321,6 +321,49 @@ def check_cli() -> None:
             "readiness",
             "--json",
         ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as physical_private_env_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["privateEnv"] = {
+            "EXAMPLE_SIGNING_TEAM": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",
+            "EXAMPLE_XCODEBUILD_EXTRA_ARGS": "-allowProvisioningUpdates",
+        }
+        json.dump(modified, physical_private_env_adapter)
+        physical_private_env_adapter.flush()
+        run([
+            "python3",
+            "scripts/aak.py",
+            "validate-ios-physical-device-adapter",
+            "--adapter",
+            physical_private_env_adapter.name,
+            "--mode",
+            "smoke",
+            "--json",
+        ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_physical_private_env_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["privateEnv"] = {
+            "bad-env-name": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",
+        }
+        json.dump(modified, bad_physical_private_env_adapter)
+        bad_physical_private_env_adapter.flush()
+        bad_private_env = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                bad_physical_private_env_adapter.name,
+                "--mode",
+                "smoke",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if bad_private_env.returncode == 0:
+        fail("physical-device privateEnv must reject unsanitized environment variable names")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as stale_physical_adapter:
         modified = load_json("templates/adapter.example.json")
         modified.pop("physicalDevice", None)
@@ -885,6 +928,17 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must bind receipt validation to dispatch mode")
         if "--approval-ref \"$AAK_DISPATCH_APPROVAL_REF\"" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must bind receipt validation to dispatch approval reference")
+        if "EXAMPLE_SIGNING_TEAM: ${{ secrets.EXAMPLE_SIGNING_TEAM }}" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must render adapter-declared private env on the command step")
+        run_physical_index = ios_physical_workflow_text.find("Run iOS physical-device command")
+        rendered_private_env_index = ios_physical_workflow_text.find("EXAMPLE_SIGNING_TEAM: ${{ secrets.EXAMPLE_SIGNING_TEAM }}")
+        validate_receipt_index = ios_physical_workflow_text.find("Validate iOS physical-device receipt")
+        if (
+            run_physical_index < 0
+            or rendered_private_env_index < run_physical_index
+            or (validate_receipt_index >= 0 and rendered_private_env_index > validate_receipt_index)
+        ):
+            fail("iOS physical-device private env must be scoped to the command step")
         if '--approval "${{ github.event.inputs.approval }}"' in ios_physical_workflow_text:
             fail("iOS physical-device workflow must not interpolate approval directly into shell commands")
         if '--approval-ref "${{ github.event.inputs.approval_ref }}"' in ios_physical_workflow_text:

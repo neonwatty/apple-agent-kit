@@ -42,6 +42,10 @@
     "smokeCommand": "make ios-device-smoke",
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
     "allowedEvidence": ["result-bundles", "hashes"],
+    "privateEnv": {
+      "EXAMPLE_SIGNING_TEAM": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",
+      "EXAMPLE_XCODEBUILD_EXTRA_ARGS": "-allowProvisioningUpdates"
+    },
     "allowedArtifactGlobs": [
       "artifacts/ios-physical-device/ios-physical-device.receipt.json",
       "artifacts/ios-physical-device/*.log",
