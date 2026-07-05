@@ -134,6 +134,26 @@ The optional `physicalDevice` object describes manual, explicit-approval work ag
 
 For physical-device work, `platforms.ios.physicalDeviceName` and `platforms.ios.bundleIdentifier` stay private. `prepare-ios-physical-device` exports those values to the private command but does not print them in JSON output.
 
+Validate the physical-device-specific adapter contract with:
+
+```bash
+python3 scripts/aak.py validate-ios-physical-device-adapter \
+  --adapter .apple-agent-kit.json \
+  --mode readiness \
+  --json
+```
+
+Run the same guard with `--mode smoke` before promoting to install or launch smoke:
+
+```bash
+python3 scripts/aak.py validate-ios-physical-device-adapter \
+  --adapter .apple-agent-kit.json \
+  --mode smoke \
+  --json
+```
+
+This check is separate from `validate-adapter` because the generic adapter structure can be valid while private physical-device fields are missing or incomplete for readiness or smoke.
+
 Use:
 
 ```bash
