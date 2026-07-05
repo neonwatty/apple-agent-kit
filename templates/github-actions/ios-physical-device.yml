@@ -52,6 +52,16 @@ jobs:
       - name: Validate private adapter
         run: python3 .aak/apple-agent-kit/scripts/aak.py validate-adapter .apple-agent-kit.json --json
 
+      - name: Validate iOS physical-device adapter
+        env:
+          AAK_DISPATCH_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py validate-ios-physical-device-adapter \
+            --adapter .apple-agent-kit.json \
+            --mode "$AAK_DISPATCH_MODE" \
+            --json
+
       - name: Prepare iOS physical-device command
         id: physical
         env:

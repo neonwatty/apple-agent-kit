@@ -580,6 +580,8 @@ def check_cli() -> None:
         ios_physical_workflow_text = ios_physical_workflow.read_text(encoding="utf-8")
         if "prepare-ios-physical-device" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must prepare the adapter-gated command")
+        if "validate-ios-physical-device-adapter" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must validate the adapter contract before command preparation")
         if "validate-ios-physical-device-receipt" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must validate the receipt")
         if "ref: main" in ios_physical_workflow_text:
@@ -590,6 +592,14 @@ def check_cli() -> None:
         xcode_index = ios_physical_workflow_text.find("Xcode readiness")
         if reset_index < 0 or xcode_index < 0 or reset_index > xcode_index:
             fail("iOS physical-device workflow must reset stale receipts before failure-prone preflight steps")
+        validate_physical_adapter_index = ios_physical_workflow_text.find("Validate iOS physical-device adapter")
+        prepare_physical_index = ios_physical_workflow_text.find("Prepare iOS physical-device command")
+        if (
+            validate_physical_adapter_index < 0
+            or prepare_physical_index < 0
+            or validate_physical_adapter_index > prepare_physical_index
+        ):
+            fail("iOS physical-device workflow must validate the adapter contract before preparing the command")
         if "approval_ref" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must require a private approval reference")
         if "--mode \"$AAK_DISPATCH_MODE\"" not in ios_physical_workflow_text:
