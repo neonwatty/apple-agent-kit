@@ -27,7 +27,7 @@ The point is to make Apple automation delegable and auditable without leaking pr
 | `xcresult` proof | Result bundles can be asserted so the intended XCTest or UI smoke method must appear; a passing command alone is not enough. | `skills/xcresult-proof/SKILL.md`; `README.md`; `templates/xcresult-summary.example.json`; `templates/xcresult-tests.example.json`. |
 | Runner health | A private adapter can render manual self-hosted Mac runner-health checks and record readiness without product or device automation. | `docs/dedicated-mac-runner-health-checklist.md`; `templates/github-actions/macos-runner-health.yml`; `skills/macos-runner-health/SKILL.md`. |
 | Manual remote PR session | GitHub can create a validated exact-SHA job request artifact for a private Mac poller; the public workflow does not run product commands or accept arbitrary shell input. | `docs/manual-remote-pr-session.md`; `templates/github-actions/manual-remote-pr-session.yml`; manual remote session schemas in `schemas/`; `docs/proof-records/prcard-manual-remote-pr-session-2026-06-29.md`. |
-| iOS physical-device readiness | A private adapter can manually prepare an approved preview-device readiness or smoke command and validate a sanitized receipt before artifact upload. | `docs/adopting-ios-physical-device.md`; `templates/github-actions/ios-physical-device.yml`; `schemas/ios-physical-device.receipt.schema.json`; `templates/ios-physical-device.receipt.example.json`. |
+| iOS physical-device readiness | A private adapter can manually prepare an approved preview-device readiness or smoke command and validate a sanitized receipt before artifact upload. | `docs/adopting-ios-physical-device.md`; `templates/github-actions/ios-physical-device.yml`; `schemas/ios-physical-device.receipt.schema.json`; `templates/ios-physical-device.receipt.example.json`; `docs/proof-records/prcard-ios-physical-readiness-2026-07-05.md`. |
 | PR closeout review | Branch, PR, commit, and dirty-work closeout review can run through Codex-native review helpers. | `skills/codex-pr-closeout-review/SKILL.md`; `skills/codex-autoreview/SKILL.md`; `docs/slim-codex-autoreview.md`. |
 
 ## Proof-Backed Adoption
@@ -38,6 +38,7 @@ The point is to make Apple automation delegable and auditable without leaking pr
 | `usefoil/foil-ios` | iOS CI eligibility on a hosted macOS runner without product or physical-device automation. | `docs/proof-records/foil-ios-ci-eligibility-2026-06-25.md`. |
 | `prcard/prcard-ios` | Repeat iOS CI eligibility proof across another app repository. | `docs/proof-records/prcard-ios-ci-eligibility-2026-06-27.md`. |
 | `prcard/prcard-mac` | Manual remote PR session proof with exact-SHA checkout, approved private run profile, sanitized receipt, and private Codex-session resume. | `docs/proof-records/prcard-manual-remote-pr-session-2026-06-29.md`. |
+| `prcard/prcard-ios` | Local iOS physical-device readiness proof with approved preview-device resolution, sanitized receipt validation, no install, no launch, no WDA, and no screenshots. | `docs/proof-records/prcard-ios-physical-readiness-2026-07-05.md`. |
 
 Candidate repos should be discussed privately until they have sanitized proof records or explicit approval for public mention.
 
@@ -48,7 +49,7 @@ Candidate repos should be discussed privately until they have sanitized proof re
 3. Prove at least one macOS fixture UI smoke lane on a sterile fixture or demo mode.
 4. Prove at least one iOS simulator fixture UI smoke lane with `assert-xcresult`.
 5. Repeat manual remote PR session proof until it satisfies the three-consecutive-session dogfood bar in `docs/manual-remote-pr-session.md`.
-6. Dogfood iOS physical-device readiness on an approved preview device through a private adapter, then publish only a sanitized proof record.
+6. Repeat iOS physical-device readiness through the rendered private GitHub Actions workflow on the approved physical runner.
 7. Keep physical-device language conservative: manual, private, explicit-approval automation, not a turnkey device farm.
 
 ## Landing-Page Messaging
