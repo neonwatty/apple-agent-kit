@@ -78,6 +78,37 @@ The receipt must include the selected `mode`. Workflow validation passes both th
 
 The workflow validates the adapter, prepares the physical-device command, checks Xcode readiness without device action, removes any pre-existing receipt at the configured path, runs only the private adapter command, validates the receipt and adapter-allowlisted artifact hashes even after a failed command, and uploads only verified evidence.
 
+## Adapter Contract Guard
+
+Validate the private physical-device adapter contract before dispatching readiness:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-adapter \
+  --adapter .apple-agent-kit.json \
+  --mode readiness \
+  --json
+```
+
+The manual workflow runs this guard before preparing the physical-device command. If it fails in GitHub Actions after local success, refresh the private `APPLE_AGENT_KIT_ADAPTER_JSON` secret from the current private adapter. That failure means the workflow received stale or incomplete private adapter JSON; device automation has not already started.
+
+## Smoke Promotion
+
+Readiness proves Xcode availability, `devicectl` availability, approved device resolution, unlocked state, and Automation Mode without installing or launching the app.
+
+Smoke may install and launch the approved preview app on the approved preview device when the private adapter and opaque approval reference allow it. Smoke still rejects WDA/Appium attempts, screenshots, raw accessibility trees, raw device inventories, device identifiers, host identifiers, account content, and private local paths.
+
+Validate a smoke receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --mode smoke \
+  --approval-ref opaque-smoke-approval-001 \
+  --verify-artifacts \
+  --json
+```
+
 ## Privacy Rules
 
 - The public repo must never contain the real device name, UDID, serial number, host identity, signing team, runner label, local path, or private command inventory.

@@ -33,6 +33,87 @@
         },
         "required": ["target", "privacy"]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "smoke" }
+        },
+        "required": ["mode"]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["wdaAttempted"],
+            "properties": {
+              "wdaAttempted": { "const": false }
+            }
+          },
+          "privacy": {
+            "type": "object",
+            "required": ["screenshots"],
+            "properties": {
+              "screenshots": { "const": "none" }
+            }
+          }
+        },
+        "required": ["target", "privacy"]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "smoke" },
+          "result": { "const": "succeeded" }
+        },
+        "required": ["mode", "result"]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["installAttempted", "launchAttempted", "wdaAttempted"],
+            "properties": {
+              "installAttempted": { "const": true },
+              "launchAttempted": { "const": true },
+              "wdaAttempted": { "const": false }
+            }
+          },
+          "privacy": {
+            "type": "object",
+            "required": ["screenshots"],
+            "properties": {
+              "screenshots": { "const": "none" }
+            }
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["result", "exitCode"],
+              "properties": {
+                "result": { "const": "succeeded" },
+                "exitCode": { "const": 0 }
+              }
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "required": ["expectedEvents"],
+            "properties": {
+              "expectedEvents": {
+                "type": "array",
+                "allOf": [
+                  { "contains": { "const": "approved-app-installed" } },
+                  { "contains": { "const": "approved-app-launched" } }
+                ]
+              }
+            }
+          }
+        },
+        "required": ["target", "privacy", "commands", "evidence"]
+      }
     }
   ],
   "required": [
