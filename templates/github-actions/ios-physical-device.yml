@@ -1,41 +1,130 @@
-name: iOS Physical Device Smoke
+name: Apple Agent Kit iOS Physical Device
 
 on:
   workflow_dispatch:
     inputs:
-      smoke_profile:
-        description: iOS UI smoke profile
+      approval:
+        description: Type ios-physical-device to run the gated physical-device lane
         required: true
-        default: pr
+        type: string
+      approval_ref:
+        description: Private approval reference for this physical-device run
+        required: true
+        type: string
+      mode:
+        description: Physical-device mode
+        required: true
+        default: readiness
         type: choice
-        options: [fast, pr, full, live]
+        options: [readiness, smoke]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-physical-device
+  group: ios-physical-device-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  physical-smoke:
+  physical-device:
+    name: physical device
     runs-on: [self-hosted, macOS, ios-physical]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - name: Runner preflight
-        run: ./scripts/ios-physical-runner-preflight.sh
-      - name: Physical device smoke
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Checkout Apple Agent Kit
+        uses: actions/checkout@v6
+        with:
+          repository: neonwatty/apple-agent-kit
+          ref: 0000000000000000000000000000000000000000
+          path: .aak/apple-agent-kit
+
+      - name: Materialize private adapter
         env:
-          IOS_UI_SMOKE_PROFILE: ${{ inputs.smoke_profile }}
-        run: ./scripts/ios-device-smoke.sh
-      - name: Upload result bundle
-        if: always()
+          APPLE_AGENT_KIT_ADAPTER_JSON: ${{ secrets.APPLE_AGENT_KIT_ADAPTER_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_AGENT_KIT_ADAPTER_JSON"
+          printf '%s' "$APPLE_AGENT_KIT_ADAPTER_JSON" > .apple-agent-kit.json
+
+      - name: Validate private adapter
+        run: python3 .aak/apple-agent-kit/scripts/aak.py validate-adapter .apple-agent-kit.json --json
+
+      - name: Prepare iOS physical-device command
+        id: physical
+        env:
+          AAK_DISPATCH_APPROVAL: ${{ github.event.inputs.approval }}
+          AAK_DISPATCH_APPROVAL_REF: ${{ github.event.inputs.approval_ref }}
+          AAK_DISPATCH_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py prepare-ios-physical-device \
+            --adapter .apple-agent-kit.json \
+            --script .aak/ios-physical-device-command.sh \
+            --github-output "$GITHUB_OUTPUT" \
+            --approval "$AAK_DISPATCH_APPROVAL" \
+            --approval-ref "$AAK_DISPATCH_APPROVAL_REF" \
+            --mode "$AAK_DISPATCH_MODE"
+
+      - name: Reset iOS physical-device receipt
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          from pathlib import Path
+
+          receipt = os.environ.get("AAK_PHYSICAL_RECEIPT_PATH", "")
+          if receipt:
+              Path(receipt).unlink(missing_ok=True)
+          PY
+        env:
+          AAK_PHYSICAL_RECEIPT_PATH: ${{ steps.physical.outputs.receipt_path }}
+
+      - name: Xcode readiness
+        run: python3 .aak/apple-agent-kit/scripts/aak.py check-xcode --json
+
+      - name: Run iOS physical-device command
+        run: bash .aak/ios-physical-device-command.sh
+
+      - name: Validate iOS physical-device receipt
+        id: validate-physical-receipt
+        if: ${{ always() && steps.physical.outputs.receipt_path != '' }}
+        env:
+          AAK_DISPATCH_APPROVAL_REF: ${{ github.event.inputs.approval_ref }}
+          AAK_DISPATCH_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+            "${{ steps.physical.outputs.receipt_path }}" \
+            --verify-artifacts \
+            --adapter .apple-agent-kit.json \
+            --mode "$AAK_DISPATCH_MODE" \
+            --approval-ref "$AAK_DISPATCH_APPROVAL_REF" \
+            --github-output "$GITHUB_OUTPUT" \
+            --json
+
+      - name: Physical-device boundary assertion
+        if: ${{ always() && steps.validate-physical-receipt.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          echo "Physical-device actions were explicitly approved for this run; raw device inventories, UDIDs, serials, host identifiers, personal screenshots, raw accessibility trees, and private account content must stay out of uploaded evidence."
+
+      - name: Upload iOS physical-device receipt
+        if: ${{ always() && steps.physical.outputs.receipt_path != '' && steps.validate-physical-receipt.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
-          name: ios-physical-results
-          path: |
-            **/*.xcresult
-            artifacts/**
-          if-no-files-found: ignore
+          name: ios-physical-device-receipt
+          path: ${{ steps.physical.outputs.receipt_path }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload iOS physical-device evidence
+        if: ${{ always() && steps.validate-physical-receipt.outputs.verified_artifact_paths != '' && steps.validate-physical-receipt.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-physical-device-evidence
+          path: ${{ steps.validate-physical-receipt.outputs.verified_artifact_paths }}
+          if-no-files-found: warn
           retention-days: 14

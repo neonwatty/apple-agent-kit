@@ -24,6 +24,7 @@ REQUIRED_FILES = [
     "README.md",
     "docs/adapter-contract.md",
     "docs/adopting-ios-simulator-fixture-ui-smoke.md",
+    "docs/adopting-ios-physical-device.md",
     "docs/adopting-macos-fixture-ui-smoke.md",
     "docs/install.md",
     "docs/manual-remote-pr-session.md",
@@ -39,15 +40,18 @@ REQUIRED_FILES = [
     "skills/ios-simulator-fixture-ui-smoke/SKILL.md",
     "skills/macos-fixture-ui-smoke/SKILL.md",
     "schemas/fixture-ui-smoke.receipt.schema.json",
+    "schemas/ios-physical-device.receipt.schema.json",
     "schemas/manual-remote-pr-session.job-request.schema.json",
     "schemas/manual-remote-pr-session.receipt.schema.json",
     "templates/adapter.example.json",
     "templates/fixture-ui-smoke-command.example.sh",
     "templates/fixture-ui-smoke.receipt.example.json",
     "templates/ios-simulator-fixture-ui-smoke.receipt.example.json",
+    "templates/ios-physical-device.receipt.example.json",
     "templates/xcresult-summary.example.json",
     "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
+    "templates/github-actions/ios-physical-device.yml",
     "templates/github-actions/macos-fixture-ui-smoke.yml",
     "templates/github-actions/manual-remote-pr-session.yml",
     "templates/manual-remote-pr-session.job-request.example.json",
@@ -212,6 +216,169 @@ def check_cli() -> None:
         run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", str(receipt_path), "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/fixture-ui-smoke.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/ios-simulator-fixture-ui-smoke.receipt.example.json", "--json"])
+    load_json("schemas/ios-physical-device.receipt.schema.json")
+    with tempfile.TemporaryDirectory(prefix="aak-physical-prepare-") as physical_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(physical_output) / "ios-physical-device.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "readiness",
+            "--json",
+        ])
+    run(["python3", "scripts/aak.py", "validate-ios-physical-device-receipt", "templates/ios-physical-device.receipt.example.json", "--json"])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "readiness",
+        "--approval-ref",
+        "example-approval-001",
+        "--json",
+    ])
+    physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_alias:
+        modified = json.loads(json.dumps(physical_receipt))
+        modified["target"]["deviceAlias"] = "other-preview"
+        json.dump(modified, bad_alias)
+        bad_alias.flush()
+        mismatch = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_alias.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if mismatch.returncode == 0:
+        fail("physical-device receipt validation must reject adapter target mismatches")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_preflight:
+        modified = json.loads(json.dumps(physical_receipt))
+        modified["preflight"]["automationModeReady"] = False
+        json.dump(modified, bad_preflight)
+        bad_preflight.flush()
+        preflight = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_preflight.name,
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if preflight.returncode == 0:
+        fail("physical-device receipt validation must reject succeeded receipts without Automation Mode readiness")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_approval:
+        json.dump(physical_receipt, bad_approval)
+        bad_approval.flush()
+        approval = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_approval.name,
+                "--approval-ref",
+                "different-approval",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if approval.returncode == 0:
+        fail("physical-device receipt validation must reject approval reference mismatches")
+    unsafe_approval = subprocess.run(
+        [
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(tempfile.gettempdir()) / "aak-unsafe-approval.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "https://example.invalid/private-ticket",
+            "--mode",
+            "readiness",
+            "--json",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if unsafe_approval.returncode == 0:
+        fail("physical-device preparation must reject unsafe approval references")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_readiness:
+        modified = json.loads(json.dumps(physical_receipt))
+        modified["target"]["installAttempted"] = True
+        json.dump(modified, bad_readiness)
+        bad_readiness.flush()
+        readiness = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_readiness.name,
+                "--mode",
+                "readiness",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if readiness.returncode == 0:
+        fail("physical-device receipt validation must reject install attempts in readiness mode")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_screenshot_policy:
+        modified = json.loads(json.dumps(physical_receipt))
+        modified["privacy"]["screenshots"] = "sterile-only"
+        json.dump(modified, bad_screenshot_policy)
+        bad_screenshot_policy.flush()
+        screenshot_policy = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_screenshot_policy.name,
+                "--mode",
+                "readiness",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if screenshot_policy.returncode == 0:
+        fail("physical-device receipt validation must reject screenshot policy in readiness mode")
     run([
         "python3",
         "scripts/aak.py",
@@ -382,6 +549,36 @@ def check_cli() -> None:
             fail("iOS eligibility workflow was not rendered")
         if "check-xcode --adapter .apple-agent-kit.json --platform ios --json" not in ios_eligibility_workflow.read_text(encoding="utf-8"):
             fail("iOS eligibility workflow must render adapter-aware Xcode readiness")
+        ios_physical_workflow = Path(output) / "ios-physical-device.yml"
+        if not ios_physical_workflow.is_file():
+            fail("iOS physical-device workflow was not rendered")
+        ios_physical_workflow_text = ios_physical_workflow.read_text(encoding="utf-8")
+        if "prepare-ios-physical-device" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must prepare the adapter-gated command")
+        if "validate-ios-physical-device-receipt" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must validate the receipt")
+        if "ref: main" in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must not checkout mutable Apple Agent Kit main")
+        if "ref: 0123456789abcdef0123456789abcdef01234567" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must render a pinned Apple Agent Kit ref")
+        reset_index = ios_physical_workflow_text.find("Reset iOS physical-device receipt")
+        xcode_index = ios_physical_workflow_text.find("Xcode readiness")
+        if reset_index < 0 or xcode_index < 0 or reset_index > xcode_index:
+            fail("iOS physical-device workflow must reset stale receipts before failure-prone preflight steps")
+        if "approval_ref" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must require a private approval reference")
+        if "--mode \"$AAK_DISPATCH_MODE\"" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must bind receipt validation to dispatch mode")
+        if "--approval-ref \"$AAK_DISPATCH_APPROVAL_REF\"" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must bind receipt validation to dispatch approval reference")
+        if '--approval "${{ github.event.inputs.approval }}"' in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must not interpolate approval directly into shell commands")
+        if '--approval-ref "${{ github.event.inputs.approval_ref }}"' in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must not interpolate approval_ref directly into shell commands")
+        if '--mode "${{ github.event.inputs.mode }}"' in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must not interpolate mode directly into shell commands")
+        if "steps.validate-physical-receipt.outcome == 'success'" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must gate receipt and evidence uploads on receipt validation")
 
 
 def iter_public_text_files() -> list[Path]:

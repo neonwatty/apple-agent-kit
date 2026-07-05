@@ -19,6 +19,7 @@
     }
   },
   "ci": {
+    "appleAgentKitRef": "0123456789abcdef0123456789abcdef01234567",
     "macosRunner": "macos-15",
     "macosRunnerLabels": ["self-hosted", "macOS", "apple-agent-kit"],
     "physicalRunnerLabels": ["self-hosted", "macOS", "ios-physical"]
@@ -33,6 +34,18 @@
       "artifacts/fixture-ui-smoke/fixture-ui-smoke.receipt.json",
       "artifacts/fixture-ui-smoke/*.log",
       "artifacts/fixture-ui-smoke/*.png"
+    ]
+  },
+  "physicalDevice": {
+    "deviceAlias": "preview-iphone",
+    "readinessCommand": "make ios-device-readiness",
+    "smokeCommand": "make ios-device-smoke",
+    "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
+    "allowedEvidence": ["result-bundles", "hashes"],
+    "allowedArtifactGlobs": [
+      "artifacts/ios-physical-device/ios-physical-device.receipt.json",
+      "artifacts/ios-physical-device/*.log",
+      "artifacts/ios-physical-device/*.xcresult"
     ]
   },
   "manualRemotePrSession": {
