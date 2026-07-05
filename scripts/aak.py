@@ -958,6 +958,9 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
         for key in ("installAttempted", "launchAttempted", "wdaAttempted"):
             if target.get(key):
                 errors.append(f"target.{key} must be false for readiness receipts")
+    if receipt_mode == "smoke":
+        if target.get("wdaAttempted"):
+            errors.append("target.wdaAttempted must be false for smoke receipts until WDA evidence policy exists")
 
     preflight = require_object(receipt, "preflight", errors, "root")
     reject_unknown_keys(
@@ -990,6 +993,8 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
         errors.append("privacy.redactSecrets must be true")
     if receipt_mode == "readiness" and screenshots_policy != "none":
         errors.append("privacy.screenshots must be none for readiness receipts")
+    if receipt_mode == "smoke" and screenshots_policy != "none":
+        errors.append("privacy.screenshots must be none for smoke receipts until sterile screenshot policy is promoted")
     assertions = privacy.get("assertions")
     if not isinstance(assertions, list) or not assertions or not all(isinstance(item, str) and item for item in assertions):
         errors.append("privacy.assertions must be a non-empty list of strings")

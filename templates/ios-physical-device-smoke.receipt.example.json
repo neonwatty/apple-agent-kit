@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-05T00:02:00Z",
+  "completedAt": "2026-07-05T00:03:00Z",
+  "result": "succeeded",
+  "mode": "smoke",
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": true,
+    "launchAttempted": true,
+    "wdaAttempted": false
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-smoke",
+      "class": "ios-physical-smoke",
+      "summary": "Installed and launched approved preview app on approved preview device",
+      "durationSeconds": 24,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "approved-app-installed",
+      "approved-app-launched"
+    ],
+    "observedEventCount": 5,
+    "artifacts": [
+      {
+        "label": "sanitized-physical-smoke-log",
+        "path": "artifacts/ios-physical-device/smoke.log",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "sizeBytes": 768
+      }
+    ],
+    "withheld": [
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private identifiers"
+      },
+      {
+        "label": "raw-install-log",
+        "reason": "install logs can include private app, account, device, or local path details"
+      },
+      {
+        "label": "screenshots",
+        "reason": "public physical-device smoke receipts do not publish screenshots"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "No UDID, serial number, device name, hostname, account data, or local path was published.",
+      "No WDA session, Appium session, screenshot, raw accessibility tree, or raw device inventory was published.",
+      "Only sanitized command summaries, counts, and fake artifact hashes are included."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked explicit approval, approved device alias resolution, install and launch attempts, WDA absence, screenshot absence, raw accessibility tree absence, and raw inventory withholding."
+}

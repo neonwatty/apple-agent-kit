@@ -33,6 +33,33 @@
         },
         "required": ["target", "privacy"]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "smoke" }
+        },
+        "required": ["mode"]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["wdaAttempted"],
+            "properties": {
+              "wdaAttempted": { "const": false }
+            }
+          },
+          "privacy": {
+            "type": "object",
+            "required": ["screenshots"],
+            "properties": {
+              "screenshots": { "const": "none" }
+            }
+          }
+        },
+        "required": ["target", "privacy"]
+      }
     }
   ],
   "required": [

@@ -48,6 +48,7 @@ REQUIRED_FILES = [
     "templates/fixture-ui-smoke.receipt.example.json",
     "templates/ios-simulator-fixture-ui-smoke.receipt.example.json",
     "templates/ios-physical-device.receipt.example.json",
+    "templates/ios-physical-device-smoke.receipt.example.json",
     "templates/xcresult-summary.example.json",
     "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
@@ -124,6 +125,43 @@ def load_json(path: str) -> dict:
     if not isinstance(value, dict):
         fail(f"{path} must contain a JSON object")
     return value
+
+
+def find_mode_conditional(schema: dict, mode: str) -> dict:
+    for conditional in schema.get("allOf", []):
+        if not isinstance(conditional, dict):
+            continue
+        mode_schema = (
+            conditional.get("if", {})
+            .get("properties", {})
+            .get("mode", {})
+        )
+        if mode_schema.get("const") == mode:
+            return conditional
+    fail(f"iOS physical-device receipt schema must define {mode} conditional policy")
+
+
+def evaluate_mode_conditional(schema: dict, receipt: dict) -> list[str]:
+    mode = receipt.get("mode")
+    if not isinstance(mode, str):
+        return ["receipt.mode must be a string for targeted schema policy checks"]
+    conditional = find_mode_conditional(schema, mode)
+    then = conditional.get("then", {})
+    policy_errors: list[str] = []
+    for section_name, section_schema in then.get("properties", {}).items():
+        if not isinstance(section_schema, dict):
+            continue
+        section_value = receipt.get(section_name)
+        if not isinstance(section_value, dict):
+            policy_errors.append(f"{section_name} must be an object for {mode} schema policy")
+            continue
+        for key in section_schema.get("required", []):
+            if key not in section_value:
+                policy_errors.append(f"{section_name}.{key} is required by {mode} schema policy")
+        for key, key_schema in section_schema.get("properties", {}).items():
+            if isinstance(key_schema, dict) and "const" in key_schema and section_value.get(key) != key_schema["const"]:
+                policy_errors.append(f"{section_name}.{key} must be {key_schema['const']!r} by {mode} schema policy")
+    return policy_errors
 
 
 def check_required_files() -> None:
@@ -216,7 +254,7 @@ def check_cli() -> None:
         run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", str(receipt_path), "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/fixture-ui-smoke.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/ios-simulator-fixture-ui-smoke.receipt.example.json", "--json"])
-    load_json("schemas/ios-physical-device.receipt.schema.json")
+    physical_receipt_schema = load_json("schemas/ios-physical-device.receipt.schema.json")
     with tempfile.TemporaryDirectory(prefix="aak-physical-prepare-") as physical_output:
         run([
             "python3",
@@ -273,7 +311,26 @@ def check_cli() -> None:
         "example-approval-001",
         "--json",
     ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device-smoke.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "smoke",
+        "--approval-ref",
+        "example-approval-001",
+        "--json",
+    ])
     physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
+    physical_smoke_receipt = load_json("templates/ios-physical-device-smoke.receipt.example.json")
+    if evaluate_mode_conditional(physical_receipt_schema, physical_receipt):
+        fail("physical-device readiness fixture must satisfy readiness schema policy")
+    smoke_schema_errors = evaluate_mode_conditional(physical_receipt_schema, physical_smoke_receipt)
+    if smoke_schema_errors:
+        fail("physical-device smoke fixture must satisfy smoke schema policy: " + "; ".join(smoke_schema_errors))
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_alias:
         modified = json.loads(json.dumps(physical_receipt))
         modified["target"]["deviceAlias"] = "other-preview"
@@ -404,6 +461,58 @@ def check_cli() -> None:
         )
     if screenshot_policy.returncode == 0:
         fail("physical-device receipt validation must reject screenshot policy in readiness mode")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_smoke_wda:
+        modified = json.loads(json.dumps(physical_smoke_receipt))
+        modified["target"]["wdaAttempted"] = True
+        json.dump(modified, bad_smoke_wda)
+        bad_smoke_wda.flush()
+        smoke_wda = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_smoke_wda.name,
+                "--mode",
+                "smoke",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if smoke_wda.returncode == 0:
+        fail("physical-device smoke receipts must reject WDA attempts until WDA evidence policy exists")
+    modified = json.loads(json.dumps(physical_smoke_receipt))
+    modified["target"]["wdaAttempted"] = True
+    if not evaluate_mode_conditional(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject smoke WDA attempts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_smoke_screenshot_policy:
+        modified = json.loads(json.dumps(physical_smoke_receipt))
+        modified["privacy"]["screenshots"] = "sterile-only"
+        json.dump(modified, bad_smoke_screenshot_policy)
+        bad_smoke_screenshot_policy.flush()
+        smoke_screenshot_policy = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_smoke_screenshot_policy.name,
+                "--mode",
+                "smoke",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if smoke_screenshot_policy.returncode == 0:
+        fail("physical-device smoke receipts must reject screenshot policy until sterile screenshot policy is promoted")
+    modified = json.loads(json.dumps(physical_smoke_receipt))
+    modified["privacy"]["screenshots"] = "sterile-only"
+    if not evaluate_mode_conditional(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject smoke screenshot policy")
     run([
         "python3",
         "scripts/aak.py",
