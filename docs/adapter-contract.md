@@ -131,8 +131,24 @@ The optional `physicalDevice` object describes manual, explicit-approval work ag
 - `physicalDevice.receiptPath` is the relative path where the private command writes the validated physical-device receipt.
 - `physicalDevice.allowedEvidence` lists evidence classes allowed by policy, such as `result-bundles`, `hashes`, or `sterile-screenshots`.
 - `physicalDevice.allowedArtifactGlobs` is the relative allowlist uploaded by the manual physical-device workflow.
+- `physicalDevice.privateEnv` is an optional map of sanitized environment variable names to private workflow values. Rendered physical-device workflows attach these values only to the `Run iOS physical-device command` step, so app-specific signing, provisioning, build flags, and product service values can stay in the private adapter instead of being hand-edited into generated workflows.
 
-For physical-device work, `platforms.ios.physicalDeviceName` and `platforms.ios.bundleIdentifier` stay private. `prepare-ios-physical-device` exports those values to the private command but does not print them in JSON output.
+For physical-device work, `platforms.ios.physicalDeviceName`, `platforms.ios.bundleIdentifier`, and `physicalDevice.privateEnv` values stay private. `prepare-ios-physical-device` exports the approved device and bundle values to the private command but does not print them in JSON output. Rendered workflows may contain private GitHub expressions such as `${{ secrets.EXAMPLE_SIGNING_TEAM }}` only in the downstream private repo.
+
+Example private env overlay:
+
+```json
+{
+  "physicalDevice": {
+    "privateEnv": {
+      "EXAMPLE_SIGNING_TEAM": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",
+      "EXAMPLE_XCODEBUILD_EXTRA_ARGS": "-allowProvisioningUpdates"
+    }
+  }
+}
+```
+
+`privateEnv` keys must be uppercase-style environment names and must not use the reserved `AAK_` prefix. Values must be single-line strings. Do not put literal secret values in checked-in adapter files; use private GitHub `secrets`, `vars`, or private repository-only adapter JSON.
 
 Validate the physical-device-specific adapter contract with:
 

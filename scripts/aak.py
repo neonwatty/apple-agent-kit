@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_DIR = ROOT / "templates" / "github-actions"
 SECRET_KEY_RE = re.compile(r"(token|secret|password|api[_-]?key|private[_-]?key)", re.I)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 CODEX_CAPABILITIES = {"computer-use", "browser-use"}
 REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -165,6 +166,7 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "receiptPath",
                 "allowedEvidence",
                 "allowedArtifactGlobs",
+                "privateEnv",
             }
             for key in sorted(set(physical_device) - allowed):
                 errors.append(f"adapter.physicalDevice.{key} is not allowed")
@@ -177,6 +179,9 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 if value is not None:
                     if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
                         errors.append(f"adapter.physicalDevice.{key} must be a list of non-empty strings")
+            private_env = physical_device.get("privateEnv")
+            if private_env is not None:
+                validate_private_env(private_env, errors, "adapter.physicalDevice.privateEnv")
 
     ci = adapter.get("ci")
     if ci is not None:
@@ -228,6 +233,28 @@ def reject_unsafe_relative_path(value: str, label: str, errors: list[str]) -> No
 
 def has_control_char(value: str) -> bool:
     return any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def validate_private_env(value: Any, errors: list[str], path: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        errors.append(f"{path} must be an object of environment variable names to string values")
+        return {}
+
+    private_env: dict[str, str] = {}
+    for key, env_value in value.items():
+        if not isinstance(key, str) or not ENV_NAME_RE.fullmatch(key):
+            errors.append(f"{path} keys must be sanitized environment variable names")
+            continue
+        if key.startswith("AAK_"):
+            errors.append(f"{path}.{key} must not use the reserved AAK_ prefix")
+        if not isinstance(env_value, str) or not env_value:
+            errors.append(f"{path}.{key} must be a non-empty string")
+            continue
+        if has_control_char(env_value):
+            errors.append(f"{path}.{key} must not contain control characters")
+            continue
+        private_env[key] = env_value
+    return private_env
 
 
 def has_glob_metachar(value: str) -> bool:
@@ -1266,6 +1293,7 @@ def summarize_physical_device(physical_device: Any) -> dict[str, Any]:
         "receiptPathConfigured": bool(physical_device.get("receiptPath")),
         "allowedEvidenceCount": len(physical_device.get("allowedEvidence") or []),
         "allowedArtifactGlobCount": len(physical_device.get("allowedArtifactGlobs") or []),
+        "privateEnvCount": len(physical_device.get("privateEnv") or []),
     }
 
 
@@ -1654,6 +1682,7 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
                 if "sterile-screenshots" not in allowed_evidence:
                     errors.append("adapter.physicalDevice.allowedArtifactGlobs must not include image globs unless physicalDevice.allowedEvidence includes sterile-screenshots")
 
+    private_env = validate_private_env(physical.get("privateEnv") or {}, errors, "adapter.physicalDevice.privateEnv")
     artifact_paths = list(dict.fromkeys([receipt_path, *allowed_globs] if receipt_path else allowed_globs))
     return (
         {
@@ -1666,6 +1695,7 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
             "bundleIdentifier": bundle_identifier,
             "receiptPath": receipt_path,
             "artifactPaths": artifact_paths,
+            "privateEnv": private_env,
             "physical_device_actions": mode in {"readiness", "smoke"},
         },
         errors,
@@ -1971,6 +2001,22 @@ def command_inspect(args: argparse.Namespace) -> int:
     return 0 if payload["ok"] else 1
 
 
+def render_github_env_value(value: str) -> str:
+    stripped = value.strip()
+    if stripped.startswith("${{") and stripped.endswith("}}"):
+        return stripped
+    return json.dumps(value)
+
+
+def render_github_env_block(private_env: dict[str, str], *, indent: str = "        ") -> str:
+    if not private_env:
+        return ""
+    lines = [f"{indent}env:"]
+    for key in sorted(private_env):
+        lines.append(f"{indent}  {key}: {render_github_env_value(private_env[key])}")
+    return "\n".join(lines) + "\n"
+
+
 def render_text(template_name: str, text: str, adapter: dict[str, Any]) -> str:
     ci = adapter.get("ci") or {}
     macos_runner = ci.get("macosRunner") or "macos-15"
@@ -1991,6 +2037,11 @@ def render_text(template_name: str, text: str, adapter: dict[str, Any]) -> str:
         text = re.sub(r"runs-on: \[[^\n]+\]", f"runs-on: {label_text}", text)
         if SHA_RE.fullmatch(apple_agent_kit_ref):
             text = text.replace("ref: 0000000000000000000000000000000000000000", f"ref: {apple_agent_kit_ref}")
+        plan, plan_errors = build_ios_physical_device_plan(adapter, mode="receipt")
+        if not plan_errors:
+            text = text.replace("        # AAK_PRIVATE_ENV\n", render_github_env_block(plan.get("privateEnv") or {}))
+        else:
+            text = text.replace("        # AAK_PRIVATE_ENV\n", "")
     if template_name in {"macos-runner-health.yml", "macos-ci-eligibility.yml", "macos-fixture-ui-smoke.yml"}:
         label_text = "[" + ", ".join(macos_runner_labels) + "]"
         text = re.sub(r"runs-on: \[[^\n]+\]", f"runs-on: {label_text}", text)

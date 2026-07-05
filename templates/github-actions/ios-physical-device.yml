@@ -96,6 +96,7 @@ jobs:
         run: python3 .aak/apple-agent-kit/scripts/aak.py check-xcode --json
 
       - name: Run iOS physical-device command
+        # AAK_PRIVATE_ENV
         run: bash .aak/ios-physical-device-command.sh
 
       - name: Validate iOS physical-device receipt
