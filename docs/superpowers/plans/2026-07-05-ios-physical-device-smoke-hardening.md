@@ -96,7 +96,7 @@ def command_validate_ios_physical_device_adapter(args: argparse.Namespace) -> in
         "mode": args.mode,
         "deviceAlias": plan.get("deviceAlias"),
         "commandField": plan.get("commandField"),
-        "receiptPath": plan.get("receiptPath"),
+        "receiptPathConfigured": bool(plan.get("receiptPath")),
         "artifactCount": len(plan.get("artifactPaths") or []),
     }
     if args.json:
