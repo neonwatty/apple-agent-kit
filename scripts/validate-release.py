@@ -49,6 +49,7 @@ REQUIRED_FILES = [
     "templates/ios-simulator-fixture-ui-smoke.receipt.example.json",
     "templates/ios-physical-device.receipt.example.json",
     "templates/ios-physical-device-smoke.receipt.example.json",
+    "templates/ios-physical-device-interaction.receipt.example.json",
     "templates/xcresult-summary.example.json",
     "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
@@ -175,6 +176,33 @@ def evaluate_applicable_conditionals(schema: dict, receipt: dict) -> list[str]:
                 if not isinstance(section_value, list):
                     policy_errors.append(f"{section_name} must be an array for {mode} schema policy")
                     continue
+                for contains_schema in section_schema.get("allOf", []):
+                    expected_properties = (
+                        contains_schema.get("contains", {}).get("properties", {})
+                        if isinstance(contains_schema, dict)
+                        else {}
+                    )
+                    if not isinstance(expected_properties, dict) or not expected_properties:
+                        continue
+                    matched_item = False
+                    for item_value in section_value:
+                        if not isinstance(item_value, dict):
+                            continue
+                        if all(
+                            isinstance(property_schema, dict)
+                            and "const" in property_schema
+                            and item_value.get(key) == property_schema["const"]
+                            for key, property_schema in expected_properties.items()
+                        ):
+                            matched_item = True
+                            break
+                    if not matched_item:
+                        expected_summary = ", ".join(
+                            f"{key}={property_schema['const']!r}"
+                            for key, property_schema in expected_properties.items()
+                            if isinstance(property_schema, dict) and "const" in property_schema
+                        )
+                        policy_errors.append(f"{section_name} must include item with {expected_summary} by {mode} schema policy")
                 item_schema = section_schema.get("items", {})
                 if not isinstance(item_schema, dict):
                     continue
@@ -321,6 +349,46 @@ def check_cli() -> None:
             "readiness",
             "--json",
         ])
+    with tempfile.TemporaryDirectory(prefix="aak-physical-interaction-prepare-") as interaction_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(interaction_output) / "ios-physical-interaction.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "interaction",
+            "--json",
+        ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_interaction_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("interactionCommand", None)
+        json.dump(modified, missing_interaction_adapter)
+        missing_interaction_adapter.flush()
+        missing_interaction = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_interaction_adapter.name,
+                "--mode",
+                "interaction",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_interaction.returncode == 0:
+        fail("physical-device interaction mode must require adapter.physicalDevice.interactionCommand")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as physical_private_env_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["physicalDevice"]["privateEnv"] = {
@@ -445,13 +513,30 @@ def check_cli() -> None:
         "example-approval-001",
         "--json",
     ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device-interaction.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "interaction",
+        "--approval-ref",
+        "example-approval-001",
+        "--json",
+    ])
     physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
     physical_smoke_receipt = load_json("templates/ios-physical-device-smoke.receipt.example.json")
+    physical_interaction_receipt = load_json("templates/ios-physical-device-interaction.receipt.example.json")
     if evaluate_applicable_conditionals(physical_receipt_schema, physical_receipt):
         fail("physical-device readiness fixture must satisfy readiness schema policy")
     smoke_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_smoke_receipt)
     if smoke_schema_errors:
         fail("physical-device smoke fixture must satisfy smoke schema policy: " + "; ".join(smoke_schema_errors))
+    interaction_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_interaction_receipt)
+    if interaction_schema_errors:
+        fail("physical-device interaction fixture must satisfy interaction schema policy: " + "; ".join(interaction_schema_errors))
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_alias:
         modified = json.loads(json.dumps(physical_receipt))
         modified["target"]["deviceAlias"] = "other-preview"
@@ -726,6 +811,89 @@ def check_cli() -> None:
     modified["privacy"]["screenshots"] = "sterile-only"
     if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
         fail("physical-device schema policy must reject smoke screenshot policy")
+    modified = json.loads(json.dumps(physical_interaction_receipt))
+    modified["result"] = "failed"
+    modified["target"]["wdaAttempted"] = True
+    modified["privacy"]["screenshots"] = "sterile-only"
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject interaction WDA and screenshot policy regardless of result")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_interaction_events:
+        modified = json.loads(json.dumps(physical_interaction_receipt))
+        modified["evidence"]["expectedEvents"] = [
+            event
+            for event in modified["evidence"]["expectedEvents"]
+            if event != "approved-app-interacted"
+        ]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, bad_interaction_events)
+        bad_interaction_events.flush()
+        interaction_events = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_interaction_events.name,
+                "--mode",
+                "interaction",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if interaction_events.returncode == 0:
+        fail("physical-device interaction receipts must reject succeeded receipts without an approved interaction event")
+    modified = json.loads(json.dumps(physical_interaction_receipt))
+    modified["evidence"]["expectedEvents"] = [
+        event
+        for event in modified["evidence"]["expectedEvents"]
+        if event != "approved-app-interacted"
+    ]
+    modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded interaction receipts without an approved interaction event")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_interaction_command:
+        modified = json.loads(json.dumps(physical_interaction_receipt))
+        modified["commands"] = [
+            command
+            for command in modified["commands"]
+            if command.get("class") != "ios-physical-interaction"
+        ]
+        json.dump(modified, bad_interaction_command)
+        bad_interaction_command.flush()
+        interaction_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_interaction_command.name,
+                "--mode",
+                "interaction",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if interaction_command.returncode == 0:
+        fail("physical-device interaction receipts must reject succeeded receipts without an interaction command")
+    modified = json.loads(json.dumps(physical_interaction_receipt))
+    modified["commands"] = [
+        command
+        for command in modified["commands"]
+        if command.get("class") != "ios-physical-interaction"
+    ]
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded interaction receipts without an interaction command")
+    adopting_physical = (ROOT / "docs" / "adopting-ios-physical-device.md").read_text(encoding="utf-8")
+    adapter_contract = (ROOT / "docs" / "adapter-contract.md").read_text(encoding="utf-8")
+    if "interactionCommand" not in adopting_physical or "approved-app-interacted" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document interaction promotion")
+    if "physicalDevice.interactionCommand" not in adapter_contract:
+        fail("adapter contract docs must document physicalDevice.interactionCommand")
     run([
         "python3",
         "scripts/aak.py",
@@ -906,6 +1074,8 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must validate the adapter contract before command preparation")
         if "validate-ios-physical-device-receipt" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must validate the receipt")
+        if "options: [readiness, smoke, interaction]" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must expose interaction dispatch mode")
         if "ref: main" in ios_physical_workflow_text:
             fail("iOS physical-device workflow must not checkout mutable Apple Agent Kit main")
         if "ref: 0123456789abcdef0123456789abcdef01234567" not in ios_physical_workflow_text:

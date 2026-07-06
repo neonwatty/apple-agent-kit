@@ -163,6 +163,7 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "deviceAlias",
                 "readinessCommand",
                 "smokeCommand",
+                "interactionCommand",
                 "receiptPath",
                 "allowedEvidence",
                 "allowedArtifactGlobs",
@@ -170,7 +171,7 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
             }
             for key in sorted(set(physical_device) - allowed):
                 errors.append(f"adapter.physicalDevice.{key} is not allowed")
-            for key in ("deviceAlias", "readinessCommand", "smokeCommand", "receiptPath"):
+            for key in ("deviceAlias", "readinessCommand", "smokeCommand", "interactionCommand", "receiptPath"):
                 value = physical_device.get(key)
                 if value is not None and (not isinstance(value, str) or not value):
                     errors.append(f"adapter.physicalDevice.{key} must be a non-empty string when present")
@@ -963,8 +964,8 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
     if result and result not in {"succeeded", "failed", "canceled", "skipped", "timed-out"}:
         errors.append("result has an unsupported value")
     receipt_mode = require_string(receipt, "mode", errors, "root")
-    if receipt_mode and receipt_mode not in {"readiness", "smoke"}:
-        errors.append("mode must be readiness or smoke")
+    if receipt_mode and receipt_mode not in {"readiness", "smoke", "interaction"}:
+        errors.append("mode must be readiness, smoke, or interaction")
 
     approval = require_object(receipt, "approval", errors, "root")
     reject_unknown_keys(approval, {"mode", "approvalRef"}, errors, "approval")
@@ -1004,6 +1005,13 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
             for key in ("installAttempted", "launchAttempted"):
                 if not target.get(key):
                     errors.append(f"target.{key} must be true for succeeded smoke receipts")
+    if receipt_mode == "interaction":
+        if target.get("wdaAttempted"):
+            errors.append("target.wdaAttempted must be false for interaction receipts until WDA evidence policy exists")
+        if result == "succeeded":
+            for key in ("installAttempted", "launchAttempted"):
+                if not target.get(key):
+                    errors.append(f"target.{key} must be true for succeeded interaction receipts")
 
     preflight = require_object(receipt, "preflight", errors, "root")
     reject_unknown_keys(
@@ -1023,14 +1031,17 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
 
     commands = receipt.get("commands")
     validate_receipt_commands(commands, errors)
-    if receipt_mode == "smoke" and result == "succeeded" and isinstance(commands, list):
+    if receipt_mode in {"smoke", "interaction"} and result == "succeeded" and isinstance(commands, list):
         for index, command in enumerate(commands):
             if not isinstance(command, dict):
                 continue
             if command.get("result") != "succeeded":
-                errors.append(f"commands[{index}].result must be succeeded for succeeded smoke receipts")
+                errors.append(f"commands[{index}].result must be succeeded when receipt result is succeeded")
             if command.get("exitCode") != 0:
-                errors.append(f"commands[{index}].exitCode must be 0 for succeeded smoke receipts")
+                errors.append(f"commands[{index}].exitCode must be 0 when receipt result is succeeded")
+    if receipt_mode == "interaction" and result == "succeeded" and isinstance(commands, list):
+        if not any(isinstance(command, dict) and command.get("class") == "ios-physical-interaction" for command in commands):
+            errors.append("commands must include an ios-physical-interaction command when interaction result is succeeded")
 
     privacy = require_object(receipt, "privacy", errors, "root")
     reject_unknown_keys(privacy, {"screenshots", "rawAccessibilityTrees", "redactSecrets", "assertions"}, errors, "privacy")
@@ -1047,6 +1058,8 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
         errors.append("privacy.screenshots must be none for readiness receipts")
     if receipt_mode == "smoke" and screenshots_policy != "none":
         errors.append("privacy.screenshots must be none for smoke receipts until sterile screenshot policy is promoted")
+    if receipt_mode == "interaction" and screenshots_policy != "none":
+        errors.append("privacy.screenshots must be none for interaction receipts until sterile screenshot policy is promoted")
     assertions = privacy.get("assertions")
     if not isinstance(assertions, list) or not assertions or not all(isinstance(item, str) and item for item in assertions):
         errors.append("privacy.assertions must be a non-empty list of strings")
@@ -1059,6 +1072,12 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
             for event_name in ("approved-app-installed", "approved-app-launched"):
                 if event_name not in expected_events:
                     errors.append(f"evidence.expectedEvents must include {event_name} for succeeded smoke receipts")
+    if receipt_mode == "interaction" and result == "succeeded":
+        expected_events = evidence.get("expectedEvents")
+        if isinstance(expected_events, list):
+            for event_name in ("approved-app-installed", "approved-app-launched", "approved-app-interacted"):
+                if event_name not in expected_events:
+                    errors.append(f"evidence.expectedEvents must include {event_name} for succeeded interaction receipts")
 
     disproof = require_string(receipt, "strongestAttemptedDisproof", errors, "root")
     if disproof and len(disproof) > 500:
@@ -1613,8 +1632,8 @@ def build_fixture_ui_smoke_plan(adapter: dict[str, Any], *, platform_name: str =
 
 def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "readiness") -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
-    if mode not in {"readiness", "smoke", "receipt"}:
-        errors.append("mode must be readiness, smoke, or receipt")
+    if mode not in {"readiness", "smoke", "interaction", "receipt"}:
+        errors.append("mode must be readiness, smoke, interaction, or receipt")
 
     platforms = require_object(adapter, "platforms", errors, "adapter")
     ios_config = platforms.get("ios") if isinstance(platforms.get("ios"), dict) else {}
@@ -1637,17 +1656,28 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
 
     readiness_command = physical.get("readinessCommand")
     smoke_command = physical.get("smokeCommand")
+    interaction_command = physical.get("interactionCommand")
     command = ""
-    command_field = "readinessCommand" if mode == "readiness" else "smokeCommand"
+    command_field = {
+        "readiness": "readinessCommand",
+        "smoke": "smokeCommand",
+        "interaction": "interactionCommand",
+    }.get(mode, "readinessCommand")
     if mode == "readiness":
         command = require_string(physical, "readinessCommand", errors, "adapter.physicalDevice")
     elif mode == "smoke":
         command = require_string(physical, "smokeCommand", errors, "adapter.physicalDevice")
+    elif mode == "interaction":
+        command = require_string(physical, "interactionCommand", errors, "adapter.physicalDevice")
     else:
         command = readiness_command if isinstance(readiness_command, str) else ""
         command_field = "readinessCommand"
 
-    for key, value in (("readinessCommand", readiness_command), ("smokeCommand", smoke_command)):
+    for key, value in (
+        ("readinessCommand", readiness_command),
+        ("smokeCommand", smoke_command),
+        ("interactionCommand", interaction_command),
+    ):
         if value is not None and (not isinstance(value, str) or not value):
             errors.append(f"adapter.physicalDevice.{key} must be a non-empty string when present")
 
@@ -1696,7 +1726,7 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
             "receiptPath": receipt_path,
             "artifactPaths": artifact_paths,
             "privateEnv": private_env,
-            "physical_device_actions": mode in {"readiness", "smoke"},
+            "physical_device_actions": mode in {"readiness", "smoke", "interaction"},
         },
         errors,
     )
@@ -2756,7 +2786,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     physical_receipt_parser.add_argument(
         "--mode",
-        choices=["readiness", "smoke"],
+        choices=["readiness", "smoke", "interaction"],
         help="Expected physical-device mode from the workflow dispatch.",
     )
     physical_receipt_parser.add_argument(
@@ -2795,7 +2825,7 @@ def build_parser() -> argparse.ArgumentParser:
     physical_adapter_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
     physical_adapter_parser.add_argument(
         "--mode",
-        choices=["readiness", "smoke"],
+        choices=["readiness", "smoke", "interaction"],
         default="readiness",
         help="Physical-device command mode to validate.",
     )
@@ -2811,7 +2841,7 @@ def build_parser() -> argparse.ArgumentParser:
     physical_prepare_parser.add_argument("--github-output", help="Optional GITHUB_OUTPUT file to populate.")
     physical_prepare_parser.add_argument("--approval", required=True, help="Approval token; must be ios-physical-device.")
     physical_prepare_parser.add_argument("--approval-ref", required=True, help="Private approval reference recorded in the receipt.")
-    physical_prepare_parser.add_argument("--mode", choices=["readiness", "smoke"], default="readiness", help="Physical-device command mode to prepare.")
+    physical_prepare_parser.add_argument("--mode", choices=["readiness", "smoke", "interaction"], default="readiness", help="Physical-device command mode to prepare.")
     physical_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     physical_prepare_parser.set_defaults(func=command_prepare_ios_physical_device)
 

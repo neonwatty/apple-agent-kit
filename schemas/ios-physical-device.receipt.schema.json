@@ -114,6 +114,101 @@
         },
         "required": ["target", "privacy", "commands", "evidence"]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "interaction" }
+        },
+        "required": ["mode"]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["wdaAttempted"],
+            "properties": {
+              "wdaAttempted": { "const": false }
+            }
+          },
+          "privacy": {
+            "type": "object",
+            "required": ["screenshots", "rawAccessibilityTrees"],
+            "properties": {
+              "screenshots": { "const": "none" },
+              "rawAccessibilityTrees": { "const": false }
+            }
+          }
+        },
+        "required": ["target", "privacy"]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "interaction" },
+          "result": { "const": "succeeded" }
+        },
+        "required": ["mode", "result"]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["installAttempted", "launchAttempted", "wdaAttempted"],
+            "properties": {
+              "installAttempted": { "const": true },
+              "launchAttempted": { "const": true },
+              "wdaAttempted": { "const": false }
+            }
+          },
+          "privacy": {
+            "type": "object",
+            "required": ["screenshots", "rawAccessibilityTrees"],
+            "properties": {
+              "screenshots": { "const": "none" },
+              "rawAccessibilityTrees": { "const": false }
+            }
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["result", "exitCode"],
+              "properties": {
+                "result": { "const": "succeeded" },
+                "exitCode": { "const": 0 }
+              }
+            },
+            "allOf": [
+              {
+                "contains": {
+                  "type": "object",
+                  "required": ["class"],
+                  "properties": {
+                    "class": { "const": "ios-physical-interaction" }
+                  }
+                }
+              }
+            ]
+          },
+          "evidence": {
+            "type": "object",
+            "required": ["expectedEvents"],
+            "properties": {
+              "expectedEvents": {
+                "type": "array",
+                "allOf": [
+                  { "contains": { "const": "approved-app-installed" } },
+                  { "contains": { "const": "approved-app-launched" } },
+                  { "contains": { "const": "approved-app-interacted" } }
+                ]
+              }
+            }
+          }
+        },
+        "required": ["target", "privacy", "commands", "evidence"]
+      }
     }
   ],
   "required": [
@@ -147,7 +242,7 @@
     "startedAt": { "type": "string", "format": "date-time" },
     "completedAt": { "type": "string", "format": "date-time" },
     "result": { "enum": ["succeeded", "failed", "canceled", "skipped", "timed-out"] },
-    "mode": { "enum": ["readiness", "smoke"] },
+    "mode": { "enum": ["readiness", "smoke", "interaction"] },
     "approval": {
       "type": "object",
       "additionalProperties": false,

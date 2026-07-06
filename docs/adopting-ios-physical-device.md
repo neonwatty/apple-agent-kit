@@ -124,6 +124,42 @@ python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-rece
   --json
 ```
 
+## Interaction Promotion
+
+Interaction is the next rung after install/launch smoke. It proves the approved preview app was installed, launched, and reached one approved private interaction marker without promoting to WDA/Appium, screenshots, raw accessibility trees, raw device inventories, raw logs, or account-content capture.
+
+The private adapter must add:
+
+```json
+{
+  "physicalDevice": {
+    "interactionCommand": "scripts/aak-ios-physical-interaction.sh"
+  }
+}
+```
+
+The interaction receipt must use `mode: "interaction"` and, when `result: "succeeded"`, must include:
+
+- `installAttempted: true`
+- `launchAttempted: true`
+- `wdaAttempted: false`
+- a successful command with `class: "ios-physical-interaction"`
+- `approved-app-installed`, `approved-app-launched`, and `approved-app-interacted` in `evidence.expectedEvents`
+- `privacy.screenshots: "none"`
+- `privacy.rawAccessibilityTrees: false`
+
+Validate an interaction receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --mode interaction \
+  --approval-ref opaque-interaction-approval-001 \
+  --verify-artifacts \
+  --json
+```
+
 ## Privacy Rules
 
 - The public repo must never contain the real device name, UDID, serial number, host identity, signing team, runner label, local path, or private command inventory.
