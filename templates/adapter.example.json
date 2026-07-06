@@ -40,6 +40,7 @@
     "deviceAlias": "preview-iphone",
     "readinessCommand": "make ios-device-readiness",
     "smokeCommand": "make ios-device-smoke",
+    "interactionCommand": "make ios-device-interaction",
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
     "allowedEvidence": ["result-bundles", "hashes"],
     "privateEnv": {

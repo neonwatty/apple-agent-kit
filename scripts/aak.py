@@ -163,6 +163,7 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "deviceAlias",
                 "readinessCommand",
                 "smokeCommand",
+                "interactionCommand",
                 "receiptPath",
                 "allowedEvidence",
                 "allowedArtifactGlobs",
@@ -170,7 +171,7 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
             }
             for key in sorted(set(physical_device) - allowed):
                 errors.append(f"adapter.physicalDevice.{key} is not allowed")
-            for key in ("deviceAlias", "readinessCommand", "smokeCommand", "receiptPath"):
+            for key in ("deviceAlias", "readinessCommand", "smokeCommand", "interactionCommand", "receiptPath"):
                 value = physical_device.get(key)
                 if value is not None and (not isinstance(value, str) or not value):
                     errors.append(f"adapter.physicalDevice.{key} must be a non-empty string when present")
@@ -1613,8 +1614,8 @@ def build_fixture_ui_smoke_plan(adapter: dict[str, Any], *, platform_name: str =
 
 def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "readiness") -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
-    if mode not in {"readiness", "smoke", "receipt"}:
-        errors.append("mode must be readiness, smoke, or receipt")
+    if mode not in {"readiness", "smoke", "interaction", "receipt"}:
+        errors.append("mode must be readiness, smoke, interaction, or receipt")
 
     platforms = require_object(adapter, "platforms", errors, "adapter")
     ios_config = platforms.get("ios") if isinstance(platforms.get("ios"), dict) else {}
@@ -1637,17 +1638,28 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
 
     readiness_command = physical.get("readinessCommand")
     smoke_command = physical.get("smokeCommand")
+    interaction_command = physical.get("interactionCommand")
     command = ""
-    command_field = "readinessCommand" if mode == "readiness" else "smokeCommand"
+    command_field = {
+        "readiness": "readinessCommand",
+        "smoke": "smokeCommand",
+        "interaction": "interactionCommand",
+    }.get(mode, "readinessCommand")
     if mode == "readiness":
         command = require_string(physical, "readinessCommand", errors, "adapter.physicalDevice")
     elif mode == "smoke":
         command = require_string(physical, "smokeCommand", errors, "adapter.physicalDevice")
+    elif mode == "interaction":
+        command = require_string(physical, "interactionCommand", errors, "adapter.physicalDevice")
     else:
         command = readiness_command if isinstance(readiness_command, str) else ""
         command_field = "readinessCommand"
 
-    for key, value in (("readinessCommand", readiness_command), ("smokeCommand", smoke_command)):
+    for key, value in (
+        ("readinessCommand", readiness_command),
+        ("smokeCommand", smoke_command),
+        ("interactionCommand", interaction_command),
+    ):
         if value is not None and (not isinstance(value, str) or not value):
             errors.append(f"adapter.physicalDevice.{key} must be a non-empty string when present")
 
@@ -1696,7 +1708,7 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
             "receiptPath": receipt_path,
             "artifactPaths": artifact_paths,
             "privateEnv": private_env,
-            "physical_device_actions": mode in {"readiness", "smoke"},
+            "physical_device_actions": mode in {"readiness", "smoke", "interaction"},
         },
         errors,
     )
@@ -2795,7 +2807,7 @@ def build_parser() -> argparse.ArgumentParser:
     physical_adapter_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
     physical_adapter_parser.add_argument(
         "--mode",
-        choices=["readiness", "smoke"],
+        choices=["readiness", "smoke", "interaction"],
         default="readiness",
         help="Physical-device command mode to validate.",
     )
@@ -2811,7 +2823,7 @@ def build_parser() -> argparse.ArgumentParser:
     physical_prepare_parser.add_argument("--github-output", help="Optional GITHUB_OUTPUT file to populate.")
     physical_prepare_parser.add_argument("--approval", required=True, help="Approval token; must be ios-physical-device.")
     physical_prepare_parser.add_argument("--approval-ref", required=True, help="Private approval reference recorded in the receipt.")
-    physical_prepare_parser.add_argument("--mode", choices=["readiness", "smoke"], default="readiness", help="Physical-device command mode to prepare.")
+    physical_prepare_parser.add_argument("--mode", choices=["readiness", "smoke", "interaction"], default="readiness", help="Physical-device command mode to prepare.")
     physical_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     physical_prepare_parser.set_defaults(func=command_prepare_ios_physical_device)
 

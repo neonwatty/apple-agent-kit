@@ -321,6 +321,46 @@ def check_cli() -> None:
             "readiness",
             "--json",
         ])
+    with tempfile.TemporaryDirectory(prefix="aak-physical-interaction-prepare-") as interaction_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(interaction_output) / "ios-physical-interaction.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "interaction",
+            "--json",
+        ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_interaction_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("interactionCommand", None)
+        json.dump(modified, missing_interaction_adapter)
+        missing_interaction_adapter.flush()
+        missing_interaction = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_interaction_adapter.name,
+                "--mode",
+                "interaction",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_interaction.returncode == 0:
+        fail("physical-device interaction mode must require adapter.physicalDevice.interactionCommand")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as physical_private_env_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["physicalDevice"]["privateEnv"] = {
