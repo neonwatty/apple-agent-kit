@@ -1068,6 +1068,8 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must validate the adapter contract before command preparation")
         if "validate-ios-physical-device-receipt" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must validate the receipt")
+        if "options: [readiness, smoke, interaction]" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must expose interaction dispatch mode")
         if "ref: main" in ios_physical_workflow_text:
             fail("iOS physical-device workflow must not checkout mutable Apple Agent Kit main")
         if "ref: 0123456789abcdef0123456789abcdef01234567" not in ios_physical_workflow_text:
