@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-06T00:00:00Z",
+  "completedAt": "2026-07-06T00:02:00Z",
+  "result": "succeeded",
+  "mode": "interaction",
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": true,
+    "launchAttempted": true,
+    "wdaAttempted": false
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-interaction-preflight",
+      "class": "ios-physical-readiness",
+      "summary": "Checked approved preview-device readiness before interaction smoke",
+      "durationSeconds": 4,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-interaction-install-launch",
+      "class": "ios-physical-smoke",
+      "summary": "Installed and launched approved preview app before interaction smoke",
+      "durationSeconds": 24,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-interaction-marker",
+      "class": "ios-physical-interaction",
+      "summary": "Observed an approved sanitized interaction marker without WDA, screenshots, or raw accessibility capture",
+      "durationSeconds": 6,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked",
+      "automation-mode-ready",
+      "approved-app-installed",
+      "approved-app-launched",
+      "approved-app-interacted"
+    ],
+    "observedEventCount": 8,
+    "artifacts": [
+      {
+        "label": "sanitized-physical-interaction-log",
+        "path": "artifacts/ios-physical-device/interaction.log",
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "sizeBytes": 896
+      }
+    ],
+    "withheld": [
+      {
+        "label": "raw-preflight-log",
+        "reason": "raw preflight output can include device names, host paths, signing identities, and private identifiers"
+      },
+      {
+        "label": "raw-install-launch-log",
+        "reason": "raw install and launch output can include app paths, device metadata, and private identifiers"
+      },
+      {
+        "label": "raw-interaction-log",
+        "reason": "raw interaction evidence can include private app, account, device, or local path details"
+      },
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private identifiers"
+      },
+      {
+        "label": "screenshots",
+        "reason": "physical-device interaction proof does not require screenshots"
+      },
+      {
+        "label": "raw-accessibility-trees",
+        "reason": "raw accessibility trees can include private app and account content"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "The approved preview app was installed, launched, and interacted with only when the interaction command succeeded.",
+      "No WDA or Appium session was attempted.",
+      "No screenshot or raw accessibility tree was captured.",
+      "Raw device inventory, preflight logs, install-launch logs, and interaction logs were withheld."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked approved device readiness, lock state, Automation Mode readiness, install and launch success, approved interaction marker success, no WDA, no screenshots, no raw accessibility capture, adapter target match, expected interaction events, command exit codes, and artifact hash validation."
+}
