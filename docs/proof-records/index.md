@@ -8,5 +8,6 @@ These public records support the v0 release-readiness story without exposing pri
 - [PRCard Manual Remote PR Session Proof - 2026-06-29](prcard-manual-remote-pr-session-2026-06-29.md)
 - [PRCard iOS Physical-Device Readiness Proof - 2026-07-05](prcard-ios-physical-readiness-2026-07-05.md)
 - [iOS Physical-Device Smoke Proof - 2026-07-05](ios-physical-smoke-private-preview-2026-07-05.md)
+- [iOS Physical-Device Interaction Proof - 2026-07-06](ios-physical-interaction-private-preview-2026-07-06.md)
 
 Each proof record should stay sanitized: no secret values, private adapter JSON, signing teams, hostnames, usernames, raw accessibility trees, personal screenshots, or private device identifiers.
