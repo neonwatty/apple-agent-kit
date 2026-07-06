@@ -128,6 +128,7 @@ The optional `physicalDevice` object describes manual, explicit-approval work ag
 - `physicalDevice.deviceAlias` is a sanitized alias for receipts. It is not a device name, UDID, serial number, or hostname.
 - `physicalDevice.readinessCommand` is the private command that proves Xcode, `devicectl`, approved-device resolution, lock/readiness state, and Automation Mode without installing or launching the app.
 - `physicalDevice.smokeCommand` is the private command for the next rung after readiness, such as approved install, launch, XCTest, or UI smoke. Keep it absent or unused until readiness receipts are repeatable.
+- `physicalDevice.interactionCommand` is the private command for the next rung after install/launch smoke. It may prove a small approved interaction marker, such as a foreground process observation, private health event, or private log marker, but public receipts must still omit WDA/Appium sessions, screenshots, raw accessibility trees, raw device inventories, raw logs, device identifiers, account content, and local paths.
 - `physicalDevice.receiptPath` is the relative path where the private command writes the validated physical-device receipt.
 - `physicalDevice.allowedEvidence` lists evidence classes allowed by policy, such as `result-bundles`, `hashes`, or `sterile-screenshots`.
 - `physicalDevice.allowedArtifactGlobs` is the relative allowlist uploaded by the manual physical-device workflow.
@@ -165,6 +166,15 @@ Run the same guard with `--mode smoke` before promoting to install or launch smo
 python3 scripts/aak.py validate-ios-physical-device-adapter \
   --adapter .apple-agent-kit.json \
   --mode smoke \
+  --json
+```
+
+Run the same guard with `--mode interaction` before promoting to interaction smoke:
+
+```bash
+python3 scripts/aak.py validate-ios-physical-device-adapter \
+  --adapter .apple-agent-kit.json \
+  --mode interaction \
   --json
 ```
 

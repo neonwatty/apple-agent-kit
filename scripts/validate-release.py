@@ -888,6 +888,12 @@ def check_cli() -> None:
     ]
     if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
         fail("physical-device schema policy must reject succeeded interaction receipts without an interaction command")
+    adopting_physical = (ROOT / "docs" / "adopting-ios-physical-device.md").read_text(encoding="utf-8")
+    adapter_contract = (ROOT / "docs" / "adapter-contract.md").read_text(encoding="utf-8")
+    if "interactionCommand" not in adopting_physical or "approved-app-interacted" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document interaction promotion")
+    if "physicalDevice.interactionCommand" not in adapter_contract:
+        fail("adapter contract docs must document physicalDevice.interactionCommand")
     run([
         "python3",
         "scripts/aak.py",
