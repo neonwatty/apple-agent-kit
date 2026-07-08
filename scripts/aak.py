@@ -1531,14 +1531,15 @@ def validate_ios_device_lab_health_receipt_data(receipt: dict[str, Any]) -> list
             "device-unlocked",
             "automation-mode-ready",
         }
-        event_set = set(expected_events)
-        if len(event_set) != len(expected_events) or not event_set.issubset(public_lab_events):
-            errors.append("evidence.expectedEvents must use only the public lab-health event set")
-        if result == "succeeded" and event_set != public_lab_events:
-            errors.append("evidence.expectedEvents must exactly match the public lab-health event set")
-            for event_name in public_lab_events:
-                if event_name not in expected_events:
-                    errors.append(f"evidence.expectedEvents must include {event_name} for succeeded lab-health receipts")
+        if all(isinstance(event_name, str) for event_name in expected_events):
+            event_set = set(expected_events)
+            if len(event_set) != len(expected_events) or not event_set.issubset(public_lab_events):
+                errors.append("evidence.expectedEvents must use only the public lab-health event set")
+            if result == "succeeded" and event_set != public_lab_events:
+                errors.append("evidence.expectedEvents must exactly match the public lab-health event set")
+                for event_name in public_lab_events:
+                    if event_name not in expected_events:
+                        errors.append(f"evidence.expectedEvents must include {event_name} for succeeded lab-health receipts")
     withheld = evidence.get("withheld")
     if isinstance(withheld, list):
         labels = {item.get("label") for item in withheld if isinstance(item, dict)}

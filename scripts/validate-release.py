@@ -820,6 +820,37 @@ def check_cli() -> None:
         )
     if failed_extra_lab_event.returncode == 0:
         fail("iOS device-lab health failed receipts must reject non-public expected events")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as malformed_lab_event_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["evidence"]["expectedEvents"] = [{"private": "event"}]
+        modified["evidence"]["observedEventCount"] = 1
+        json.dump(modified, malformed_lab_event_receipt)
+        malformed_lab_event_receipt.flush()
+        malformed_lab_event = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                malformed_lab_event_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if malformed_lab_event.returncode == 0:
+        fail("iOS device-lab health receipts must reject malformed expected events")
+    try:
+        malformed_lab_event_payload = json.loads(malformed_lab_event.stdout)
+    except json.JSONDecodeError as exc:
+        fail(f"iOS device-lab health malformed expected events must return JSON errors: {exc}")
+    if malformed_lab_event_payload.get("ok") is not False:
+        fail("iOS device-lab health malformed expected events must report structured validation failure")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_lab_command_receipt:
         modified = load_json("templates/ios-device-lab-health.receipt.example.json")
         modified["commands"][0]["result"] = "failed"
