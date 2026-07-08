@@ -713,6 +713,54 @@ def check_cli() -> None:
         )
     if locked_lab.returncode == 0:
         fail("iOS device-lab health receipt validation must reject a locked device on succeeded receipts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_app_installed_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["target"].pop("appInstalled", None)
+        json.dump(modified, missing_app_installed_receipt)
+        missing_app_installed_receipt.flush()
+        missing_app_installed = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                missing_app_installed_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_app_installed.returncode == 0:
+        fail("iOS device-lab health receipt validation must require target.appInstalled")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_app_launched_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["target"].pop("appLaunched", None)
+        json.dump(modified, missing_app_launched_receipt)
+        missing_app_launched_receipt.flush()
+        missing_app_launched = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                missing_app_launched_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_app_launched.returncode == 0:
+        fail("iOS device-lab health receipt validation must require target.appLaunched")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_metadata_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["deviceTest"]["ios"].pop("matrix", None)

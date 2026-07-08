@@ -1477,10 +1477,9 @@ def validate_ios_device_lab_health_receipt_data(receipt: dict[str, Any]) -> list
     if not physical_actions:
         errors.append("target.physicalDeviceActions must be true for an iOS device-lab health receipt")
     for key in ("appInstalled", "appLaunched"):
-        if key in target:
-            value = require_bool(target, key, errors, "target")
-            if value:
-                errors.append(f"target.{key} must be false for an iOS device-lab health receipt")
+        value = require_bool(target, key, errors, "target")
+        if value:
+            errors.append(f"target.{key} must be false for an iOS device-lab health receipt")
     if "wdaCleanupAttempted" in target:
         require_bool(target, "wdaCleanupAttempted", errors, "target")
 

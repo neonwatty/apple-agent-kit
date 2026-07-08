@@ -51,7 +51,7 @@
     "target": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["deviceAlias", "physicalDeviceActions"],
+      "required": ["deviceAlias", "physicalDeviceActions", "appInstalled", "appLaunched"],
       "properties": {
         "deviceAlias": {
           "type": "string",
