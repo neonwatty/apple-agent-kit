@@ -50,6 +50,10 @@ REQUIRED_FILES = [
     "templates/ios-physical-device.receipt.example.json",
     "templates/ios-physical-device-smoke.receipt.example.json",
     "templates/ios-physical-device-interaction.receipt.example.json",
+    "templates/ios-physical-device-visual.receipt.example.json",
+    "templates/ios-physical-device-accessibility.receipt.example.json",
+    "templates/ios-physical-device-wda.receipt.example.json",
+    "templates/ios-physical-device-matrix.receipt.example.json",
     "templates/xcresult-summary.example.json",
     "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
@@ -136,9 +140,13 @@ def conditional_matches_receipt(conditional: dict, receipt: dict) -> bool:
         return False
     for key in required:
         key_schema = properties.get(key, {})
-        if not isinstance(key_schema, dict) or "const" not in key_schema:
+        if not isinstance(key_schema, dict):
             return False
-        if receipt.get(key) != key_schema["const"]:
+        if "const" in key_schema and receipt.get(key) != key_schema["const"]:
+            return False
+        if "enum" in key_schema and receipt.get(key) not in key_schema["enum"]:
+            return False
+        if "const" not in key_schema and "enum" not in key_schema:
             return False
     return True
 
@@ -168,6 +176,14 @@ def evaluate_applicable_conditionals(schema: dict, receipt: dict) -> list[str]:
             continue
         matched_any = True
         then = conditional.get("then", {})
+        not_schema = then.get("not")
+        if isinstance(not_schema, dict):
+            disallowed_required = not_schema.get("required", [])
+            if isinstance(disallowed_required, list) and all(key in receipt for key in disallowed_required):
+                policy_errors.append(
+                    ", ".join(str(key) for key in disallowed_required)
+                    + f" must be absent by {mode} schema policy"
+                )
         for section_name, section_schema in then.get("properties", {}).items():
             if not isinstance(section_schema, dict):
                 continue
@@ -236,6 +252,42 @@ def evaluate_applicable_conditionals(schema: dict, receipt: dict) -> list[str]:
                         expected_item = contains_schema.get("contains", {}).get("const") if isinstance(contains_schema, dict) else None
                         if expected_item is not None and expected_item not in item_values:
                             policy_errors.append(f"{section_name}.{key} must include {expected_item!r} by {mode} schema policy")
+                if isinstance(key_schema, dict) and "contains" in key_schema:
+                    item_values = section_value.get(key)
+                    if not isinstance(item_values, list):
+                        policy_errors.append(f"{section_name}.{key} must be an array for {mode} schema policy")
+                        continue
+                    contains_schema = key_schema.get("contains", {})
+                    expected_item = contains_schema.get("const") if isinstance(contains_schema, dict) else None
+                    if expected_item is not None and expected_item not in item_values:
+                        policy_errors.append(f"{section_name}.{key} must include {expected_item!r} by {mode} schema policy")
+                        continue
+                    expected_properties = (
+                        contains_schema.get("properties", {})
+                        if isinstance(contains_schema, dict)
+                        else {}
+                    )
+                    if not isinstance(expected_properties, dict) or not expected_properties:
+                        continue
+                    matched_item = False
+                    for item_value in item_values:
+                        if not isinstance(item_value, dict):
+                            continue
+                        if all(
+                            isinstance(property_schema, dict)
+                            and "const" in property_schema
+                            and item_value.get(item_key) == property_schema["const"]
+                            for item_key, property_schema in expected_properties.items()
+                        ):
+                            matched_item = True
+                            break
+                    if not matched_item:
+                        expected_summary = ", ".join(
+                            f"{item_key}={property_schema['const']!r}"
+                            for item_key, property_schema in expected_properties.items()
+                            if isinstance(property_schema, dict) and "const" in property_schema
+                        )
+                        policy_errors.append(f"{section_name}.{key} must include item with {expected_summary} by {mode} schema policy")
     if not matched_any:
         find_mode_conditional(schema, mode)
     return policy_errors
@@ -366,6 +418,74 @@ def check_cli() -> None:
             "interaction",
             "--json",
         ])
+    with tempfile.TemporaryDirectory(prefix="aak-physical-visual-prepare-") as visual_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(visual_output) / "ios-physical-visual.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "visual",
+            "--json",
+        ])
+    with tempfile.TemporaryDirectory(prefix="aak-physical-accessibility-prepare-") as accessibility_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(accessibility_output) / "ios-physical-accessibility.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "accessibility",
+            "--json",
+        ])
+    with tempfile.TemporaryDirectory(prefix="aak-physical-wda-prepare-") as wda_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(wda_output) / "ios-physical-wda.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "wda",
+            "--json",
+        ])
+    with tempfile.TemporaryDirectory(prefix="aak-physical-matrix-prepare-") as matrix_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-physical-device",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(matrix_output) / "ios-physical-matrix.sh"),
+            "--approval",
+            "ios-physical-device",
+            "--approval-ref",
+            "example-approval-001",
+            "--mode",
+            "matrix",
+            "--json",
+        ])
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_interaction_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["physicalDevice"].pop("interactionCommand", None)
@@ -389,6 +509,252 @@ def check_cli() -> None:
         )
     if missing_interaction.returncode == 0:
         fail("physical-device interaction mode must require adapter.physicalDevice.interactionCommand")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_visual_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("visualCommand", None)
+        json.dump(modified, missing_visual_adapter)
+        missing_visual_adapter.flush()
+        missing_visual = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_visual_adapter.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_visual.returncode == 0:
+        fail("physical-device visual mode must require adapter.physicalDevice.visualCommand")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_accessibility_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("accessibilityCommand", None)
+        json.dump(modified, missing_accessibility_adapter)
+        missing_accessibility_adapter.flush()
+        missing_accessibility = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_accessibility_adapter.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_accessibility.returncode == 0:
+        fail("physical-device accessibility mode must require adapter.physicalDevice.accessibilityCommand")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_wda_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("wdaCommand", None)
+        json.dump(modified, missing_wda_adapter)
+        missing_wda_adapter.flush()
+        missing_wda = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_wda_adapter.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_wda.returncode == 0:
+        fail("physical-device WDA mode must require adapter.physicalDevice.wdaCommand")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_wda_opt_in_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["wdaOptIn"] = False
+        json.dump(modified, missing_wda_opt_in_adapter)
+        missing_wda_opt_in_adapter.flush()
+        missing_wda_opt_in = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_wda_opt_in_adapter.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_wda_opt_in.returncode == 0:
+        fail("physical-device WDA mode must require explicit wdaOptIn")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("matrixCommand", None)
+        json.dump(modified, missing_matrix_adapter)
+        missing_matrix_adapter.flush()
+        missing_matrix = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_matrix_adapter.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_matrix.returncode == 0:
+        fail("physical-device matrix mode must require adapter.physicalDevice.matrixCommand")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_metadata_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["deviceTest"]["ios"].pop("matrix", None)
+        json.dump(modified, missing_matrix_metadata_adapter)
+        missing_matrix_metadata_adapter.flush()
+        missing_matrix_metadata = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_matrix_metadata_adapter.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_matrix_metadata.returncode == 0:
+        fail("physical-device matrix mode must require adapter matrix metadata before dispatch")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_visual_evidence_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["allowedEvidence"] = [
+            item
+            for item in modified["physicalDevice"]["allowedEvidence"]
+            if item != "sterile-screenshots"
+        ]
+        json.dump(modified, missing_visual_evidence_adapter)
+        missing_visual_evidence_adapter.flush()
+        missing_visual_evidence = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_visual_evidence_adapter.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_visual_evidence.returncode == 0:
+        fail("physical-device visual mode must require sterile-screenshots evidence policy")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_accessibility_evidence_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["allowedEvidence"] = [
+            item
+            for item in modified["physicalDevice"]["allowedEvidence"]
+            if item != "accessibility-assertions"
+        ]
+        json.dump(modified, missing_accessibility_evidence_adapter)
+        missing_accessibility_evidence_adapter.flush()
+        missing_accessibility_evidence = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_accessibility_evidence_adapter.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_accessibility_evidence.returncode == 0:
+        fail("physical-device accessibility mode must require accessibility-assertions evidence policy")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_wda_evidence_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["allowedEvidence"] = [
+            item
+            for item in modified["physicalDevice"]["allowedEvidence"]
+            if item != "wda-session-assertions"
+        ]
+        json.dump(modified, missing_wda_evidence_adapter)
+        missing_wda_evidence_adapter.flush()
+        missing_wda_evidence = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_wda_evidence_adapter.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_wda_evidence.returncode == 0:
+        fail("physical-device WDA mode must require wda-session-assertions evidence policy")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_evidence_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["allowedEvidence"] = [
+            item
+            for item in modified["physicalDevice"]["allowedEvidence"]
+            if item != "matrix-coverage"
+        ]
+        json.dump(modified, missing_matrix_evidence_adapter)
+        missing_matrix_evidence_adapter.flush()
+        missing_matrix_evidence = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-adapter",
+                "--adapter",
+                missing_matrix_evidence_adapter.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_matrix_evidence.returncode == 0:
+        fail("physical-device matrix mode must require matrix-coverage evidence policy")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as physical_private_env_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["physicalDevice"]["privateEnv"] = {
@@ -432,6 +798,26 @@ def check_cli() -> None:
         )
     if bad_private_env.returncode == 0:
         fail("physical-device privateEnv must reject unsanitized environment variable names")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_matrix_metadata_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["deviceTest"]["ios"]["matrix"]["deviceAliases"] = ["Preview iPhone"]
+        json.dump(modified, bad_matrix_metadata_adapter)
+        bad_matrix_metadata_adapter.flush()
+        bad_matrix_metadata = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-adapter",
+                bad_matrix_metadata_adapter.name,
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if bad_matrix_metadata.returncode == 0:
+        fail("deviceTest matrix metadata must reject non-alias device names")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as stale_physical_adapter:
         modified = load_json("templates/adapter.example.json")
         modified.pop("physicalDevice", None)
@@ -526,9 +912,69 @@ def check_cli() -> None:
         "example-approval-001",
         "--json",
     ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device-visual.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "visual",
+        "--approval-ref",
+        "example-approval-001",
+        "--verify-artifacts",
+        "--json",
+    ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device-accessibility.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "accessibility",
+        "--approval-ref",
+        "example-approval-001",
+        "--verify-artifacts",
+        "--json",
+    ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device-wda.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "wda",
+        "--approval-ref",
+        "example-approval-001",
+        "--verify-artifacts",
+        "--json",
+    ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-physical-device-receipt",
+        "templates/ios-physical-device-matrix.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--mode",
+        "matrix",
+        "--approval-ref",
+        "example-approval-001",
+        "--verify-artifacts",
+        "--json",
+    ])
     physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
     physical_smoke_receipt = load_json("templates/ios-physical-device-smoke.receipt.example.json")
     physical_interaction_receipt = load_json("templates/ios-physical-device-interaction.receipt.example.json")
+    physical_visual_receipt = load_json("templates/ios-physical-device-visual.receipt.example.json")
+    physical_accessibility_receipt = load_json("templates/ios-physical-device-accessibility.receipt.example.json")
+    physical_wda_receipt = load_json("templates/ios-physical-device-wda.receipt.example.json")
+    physical_matrix_receipt = load_json("templates/ios-physical-device-matrix.receipt.example.json")
     if evaluate_applicable_conditionals(physical_receipt_schema, physical_receipt):
         fail("physical-device readiness fixture must satisfy readiness schema policy")
     smoke_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_smoke_receipt)
@@ -537,6 +983,151 @@ def check_cli() -> None:
     interaction_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_interaction_receipt)
     if interaction_schema_errors:
         fail("physical-device interaction fixture must satisfy interaction schema policy: " + "; ".join(interaction_schema_errors))
+    visual_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_visual_receipt)
+    if visual_schema_errors:
+        fail("physical-device visual fixture must satisfy visual schema policy: " + "; ".join(visual_schema_errors))
+    accessibility_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_accessibility_receipt)
+    if accessibility_schema_errors:
+        fail("physical-device accessibility fixture must satisfy accessibility schema policy: " + "; ".join(accessibility_schema_errors))
+    wda_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_wda_receipt)
+    if wda_schema_errors:
+        fail("physical-device WDA fixture must satisfy WDA schema policy: " + "; ".join(wda_schema_errors))
+    matrix_schema_errors = evaluate_applicable_conditionals(physical_receipt_schema, physical_matrix_receipt)
+    if matrix_schema_errors:
+        fail("physical-device matrix fixture must satisfy matrix schema policy: " + "; ".join(matrix_schema_errors))
+    modified = json.loads(json.dumps(physical_visual_receipt))
+    modified["matrix"] = json.loads(json.dumps(physical_matrix_receipt["matrix"]))
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject matrix blocks outside matrix mode")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as stray_matrix_receipt:
+        json.dump(modified, stray_matrix_receipt)
+        stray_matrix_receipt.flush()
+        stray_matrix = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                stray_matrix_receipt.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if stray_matrix.returncode == 0:
+        fail("physical-device receipt validation must reject matrix blocks outside matrix mode")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as undercovered_matrix_receipt:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["matrix"]["coveredDeviceAliases"] = ["preview-primary"]
+        modified["matrix"]["deviceAliasCount"] = 1
+        modified["matrix"]["coveredOSVersionAliases"] = ["ios-current"]
+        modified["matrix"]["osVersionAliasCount"] = 1
+        json.dump(modified, undercovered_matrix_receipt)
+        undercovered_matrix_receipt.flush()
+        undercovered_matrix = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                undercovered_matrix_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--mode",
+                "matrix",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if undercovered_matrix.returncode == 0:
+        fail("physical-device matrix receipts must satisfy adapter minimum coverage")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as unapproved_matrix_receipt:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["matrix"]["coveredDeviceAliases"] = ["preview-primary", "unapproved-device"]
+        modified["matrix"]["coveredOSVersionAliases"] = ["ios-current", "unapproved-os"]
+        json.dump(modified, unapproved_matrix_receipt)
+        unapproved_matrix_receipt.flush()
+        unapproved_matrix = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                unapproved_matrix_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--mode",
+                "matrix",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if unapproved_matrix.returncode == 0:
+        fail("physical-device matrix receipts must use adapter-approved matrix aliases")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as malformed_matrix_receipt:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["matrix"]["coveredDeviceAliases"] = [{"bad": "alias"}]
+        modified["matrix"]["deviceAliasCount"] = 1
+        json.dump(modified, malformed_matrix_receipt)
+        malformed_matrix_receipt.flush()
+        malformed_matrix = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                malformed_matrix_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--mode",
+                "matrix",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if malformed_matrix.returncode == 0:
+        fail("physical-device matrix receipts must reject malformed alias arrays")
+    try:
+        malformed_matrix_payload = json.loads(malformed_matrix.stdout)
+    except json.JSONDecodeError as exc:
+        fail(f"physical-device matrix receipt validation must return JSON errors for malformed aliases: {exc}")
+    if malformed_matrix_payload.get("ok") is not False:
+        fail("physical-device matrix receipt validation must report malformed aliases without crashing")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as stray_fixture_matrix_receipt:
+        modified = load_json("templates/fixture-ui-smoke.receipt.example.json")
+        modified["matrix"] = json.loads(json.dumps(physical_matrix_receipt["matrix"]))
+        json.dump(modified, stray_fixture_matrix_receipt)
+        stray_fixture_matrix_receipt.flush()
+        stray_fixture_matrix = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-fixture-ui-smoke-receipt",
+                stray_fixture_matrix_receipt.name,
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if stray_fixture_matrix.returncode == 0:
+        fail("fixture UI smoke receipts must reject physical-device matrix blocks")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_alias:
         modified = json.loads(json.dumps(physical_receipt))
         modified["target"]["deviceAlias"] = "other-preview"
@@ -599,6 +1190,30 @@ def check_cli() -> None:
         )
     if approval.returncode == 0:
         fail("physical-device receipt validation must reject approval reference mismatches")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_device_test_rung:
+        modified = json.loads(json.dumps(physical_receipt))
+        modified["deviceTest"]["rung"] = "smoke"
+        json.dump(modified, bad_device_test_rung)
+        bad_device_test_rung.flush()
+        device_test_rung = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_device_test_rung.name,
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if device_test_rung.returncode == 0:
+        fail("physical-device receipts must reject deviceTest rung mismatches")
+    modified = json.loads(json.dumps(physical_receipt))
+    modified["deviceTest"]["rung"] = "smoke"
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject deviceTest rung mismatches")
     unsafe_approval = subprocess.run(
         [
             "python3",
@@ -888,12 +1503,591 @@ def check_cli() -> None:
     ]
     if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
         fail("physical-device schema policy must reject succeeded interaction receipts without an interaction command")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_visual_screenshot_policy:
+        modified = json.loads(json.dumps(physical_visual_receipt))
+        modified["privacy"]["screenshots"] = "none"
+        json.dump(modified, bad_visual_screenshot_policy)
+        bad_visual_screenshot_policy.flush()
+        visual_screenshot_policy = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_visual_screenshot_policy.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if visual_screenshot_policy.returncode == 0:
+        fail("physical-device visual receipts must require sterile-only screenshot policy")
+    modified = json.loads(json.dumps(physical_visual_receipt))
+    modified["privacy"]["screenshots"] = "none"
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject visual receipts without sterile-only screenshot policy")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_visual_command:
+        modified = json.loads(json.dumps(physical_visual_receipt))
+        modified["commands"] = [
+            command
+            for command in modified["commands"]
+            if command.get("class") != "ios-physical-visual"
+        ]
+        json.dump(modified, bad_visual_command)
+        bad_visual_command.flush()
+        visual_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_visual_command.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if visual_command.returncode == 0:
+        fail("physical-device visual receipts must reject succeeded receipts without a visual command")
+    modified = json.loads(json.dumps(physical_visual_receipt))
+    modified["commands"] = [
+        command
+        for command in modified["commands"]
+        if command.get("class") != "ios-physical-visual"
+    ]
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded visual receipts without a visual command")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_visual_events:
+        modified = json.loads(json.dumps(physical_visual_receipt))
+        modified["evidence"]["expectedEvents"] = [
+            event
+            for event in modified["evidence"]["expectedEvents"]
+            if event != "approved-sterile-visual-attested"
+        ]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, bad_visual_events)
+        bad_visual_events.flush()
+        visual_events = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_visual_events.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if visual_events.returncode == 0:
+        fail("physical-device visual receipts must reject succeeded receipts without an approved visual event")
+    modified = json.loads(json.dumps(physical_visual_receipt))
+    modified["evidence"]["expectedEvents"] = [
+        event
+        for event in modified["evidence"]["expectedEvents"]
+        if event != "approved-sterile-visual-attested"
+    ]
+    modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded visual receipts without an approved visual event")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_visual_withheld:
+        modified = json.loads(json.dumps(physical_visual_receipt))
+        modified["evidence"]["withheld"] = [
+            item
+            for item in modified["evidence"]["withheld"]
+            if item.get("label") != "sterile-screenshots"
+        ]
+        json.dump(modified, bad_visual_withheld)
+        bad_visual_withheld.flush()
+        visual_withheld = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_visual_withheld.name,
+                "--mode",
+                "visual",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if visual_withheld.returncode == 0:
+        fail("physical-device visual receipts must name withheld sterile screenshot evidence")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_accessibility_raw_trees:
+        modified = json.loads(json.dumps(physical_accessibility_receipt))
+        modified["privacy"]["rawAccessibilityTrees"] = True
+        json.dump(modified, bad_accessibility_raw_trees)
+        bad_accessibility_raw_trees.flush()
+        accessibility_raw_trees = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_accessibility_raw_trees.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if accessibility_raw_trees.returncode == 0:
+        fail("physical-device accessibility receipts must reject raw accessibility trees")
+    modified = json.loads(json.dumps(physical_accessibility_receipt))
+    modified["privacy"]["rawAccessibilityTrees"] = True
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject accessibility receipts with raw accessibility trees")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_accessibility_screenshots:
+        modified = json.loads(json.dumps(physical_accessibility_receipt))
+        modified["privacy"]["screenshots"] = "sterile-only"
+        json.dump(modified, bad_accessibility_screenshots)
+        bad_accessibility_screenshots.flush()
+        accessibility_screenshots = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_accessibility_screenshots.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if accessibility_screenshots.returncode == 0:
+        fail("physical-device accessibility receipts must reject screenshots")
+    modified = json.loads(json.dumps(physical_accessibility_receipt))
+    modified["privacy"]["screenshots"] = "sterile-only"
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject accessibility receipts with screenshots")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_accessibility_command:
+        modified = json.loads(json.dumps(physical_accessibility_receipt))
+        modified["commands"] = [
+            command
+            for command in modified["commands"]
+            if command.get("class") != "ios-physical-accessibility"
+        ]
+        json.dump(modified, bad_accessibility_command)
+        bad_accessibility_command.flush()
+        accessibility_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_accessibility_command.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if accessibility_command.returncode == 0:
+        fail("physical-device accessibility receipts must reject succeeded receipts without an accessibility command")
+    modified = json.loads(json.dumps(physical_accessibility_receipt))
+    modified["commands"] = [
+        command
+        for command in modified["commands"]
+        if command.get("class") != "ios-physical-accessibility"
+    ]
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded accessibility receipts without an accessibility command")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_accessibility_events:
+        modified = json.loads(json.dumps(physical_accessibility_receipt))
+        modified["evidence"]["expectedEvents"] = [
+            event
+            for event in modified["evidence"]["expectedEvents"]
+            if event != "approved-accessibility-assertions-checked"
+        ]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, bad_accessibility_events)
+        bad_accessibility_events.flush()
+        accessibility_events = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_accessibility_events.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if accessibility_events.returncode == 0:
+        fail("physical-device accessibility receipts must reject succeeded receipts without accessibility assertion events")
+    modified = json.loads(json.dumps(physical_accessibility_receipt))
+    modified["evidence"]["expectedEvents"] = [
+        event
+        for event in modified["evidence"]["expectedEvents"]
+        if event != "approved-accessibility-assertions-checked"
+    ]
+    modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded accessibility receipts without accessibility assertion events")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_accessibility_withheld:
+        modified = json.loads(json.dumps(physical_accessibility_receipt))
+        modified["evidence"]["withheld"] = [
+            item
+            for item in modified["evidence"]["withheld"]
+            if item.get("label") != "raw-accessibility-trees"
+        ]
+        json.dump(modified, bad_accessibility_withheld)
+        bad_accessibility_withheld.flush()
+        accessibility_withheld = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_accessibility_withheld.name,
+                "--mode",
+                "accessibility",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if accessibility_withheld.returncode == 0:
+        fail("physical-device accessibility receipts must name withheld raw accessibility tree evidence")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_wda_attempt:
+        modified = json.loads(json.dumps(physical_wda_receipt))
+        modified["target"]["wdaAttempted"] = False
+        json.dump(modified, bad_wda_attempt)
+        bad_wda_attempt.flush()
+        wda_attempt = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_wda_attempt.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if wda_attempt.returncode == 0:
+        fail("physical-device WDA receipts must require an explicit WDA attempt")
+    modified = json.loads(json.dumps(physical_wda_receipt))
+    modified["target"]["wdaAttempted"] = False
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject WDA receipts without an explicit WDA attempt")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_wda_command:
+        modified = json.loads(json.dumps(physical_wda_receipt))
+        modified["commands"] = [
+            command
+            for command in modified["commands"]
+            if command.get("class") != "ios-physical-wda"
+        ]
+        json.dump(modified, bad_wda_command)
+        bad_wda_command.flush()
+        wda_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_wda_command.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if wda_command.returncode == 0:
+        fail("physical-device WDA receipts must reject succeeded receipts without a WDA command")
+    modified = json.loads(json.dumps(physical_wda_receipt))
+    modified["commands"] = [
+        command
+        for command in modified["commands"]
+        if command.get("class") != "ios-physical-wda"
+    ]
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded WDA receipts without a WDA command")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_wda_events:
+        modified = json.loads(json.dumps(physical_wda_receipt))
+        modified["evidence"]["expectedEvents"] = [
+            event
+            for event in modified["evidence"]["expectedEvents"]
+            if event != "approved-wda-session-attested"
+        ]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, bad_wda_events)
+        bad_wda_events.flush()
+        wda_events = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_wda_events.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if wda_events.returncode == 0:
+        fail("physical-device WDA receipts must reject succeeded receipts without WDA session events")
+    modified = json.loads(json.dumps(physical_wda_receipt))
+    modified["evidence"]["expectedEvents"] = [
+        event
+        for event in modified["evidence"]["expectedEvents"]
+        if event != "approved-wda-session-attested"
+    ]
+    modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded WDA receipts without WDA session events")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_wda_withheld:
+        modified = json.loads(json.dumps(physical_wda_receipt))
+        modified["evidence"]["withheld"] = [
+            item
+            for item in modified["evidence"]["withheld"]
+            if item.get("label") != "raw-wda-session"
+        ]
+        json.dump(modified, bad_wda_withheld)
+        bad_wda_withheld.flush()
+        wda_withheld = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_wda_withheld.name,
+                "--mode",
+                "wda",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if wda_withheld.returncode == 0:
+        fail("physical-device WDA receipts must name withheld raw WDA session evidence")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_matrix_wda_attempt:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["target"]["wdaAttempted"] = True
+        json.dump(modified, bad_matrix_wda_attempt)
+        bad_matrix_wda_attempt.flush()
+        matrix_wda_attempt = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_matrix_wda_attempt.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if matrix_wda_attempt.returncode == 0:
+        fail("physical-device matrix receipts must reject WDA attempts")
+    modified = json.loads(json.dumps(physical_matrix_receipt))
+    modified["target"]["wdaAttempted"] = True
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject matrix receipts with WDA attempts")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_matrix_command:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["commands"] = [
+            command
+            for command in modified["commands"]
+            if command.get("class") != "ios-physical-matrix"
+        ]
+        json.dump(modified, bad_matrix_command)
+        bad_matrix_command.flush()
+        matrix_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_matrix_command.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if matrix_command.returncode == 0:
+        fail("physical-device matrix receipts must reject succeeded receipts without a matrix command")
+    modified = json.loads(json.dumps(physical_matrix_receipt))
+    modified["commands"] = [
+        command
+        for command in modified["commands"]
+        if command.get("class") != "ios-physical-matrix"
+    ]
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded matrix receipts without a matrix command")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_matrix_events:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["evidence"]["expectedEvents"] = [
+            event
+            for event in modified["evidence"]["expectedEvents"]
+            if event != "approved-device-matrix-covered"
+        ]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, bad_matrix_events)
+        bad_matrix_events.flush()
+        matrix_events = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_matrix_events.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if matrix_events.returncode == 0:
+        fail("physical-device matrix receipts must reject succeeded receipts without matrix coverage events")
+    modified = json.loads(json.dumps(physical_matrix_receipt))
+    modified["evidence"]["expectedEvents"] = [
+        event
+        for event in modified["evidence"]["expectedEvents"]
+        if event != "approved-device-matrix-covered"
+    ]
+    modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject succeeded matrix receipts without matrix coverage events")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_matrix_withheld:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["evidence"]["withheld"] = [
+            item
+            for item in modified["evidence"]["withheld"]
+            if item.get("label") != "raw-device-inventory"
+        ]
+        json.dump(modified, bad_matrix_withheld)
+        bad_matrix_withheld.flush()
+        matrix_withheld = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_matrix_withheld.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if matrix_withheld.returncode == 0:
+        fail("physical-device matrix receipts must name withheld raw device inventory evidence")
+    modified = json.loads(json.dumps(physical_matrix_receipt))
+    modified["evidence"]["withheld"] = [
+        item
+        for item in modified["evidence"]["withheld"]
+        if item.get("label") != "raw-device-inventory"
+    ]
+    if not evaluate_applicable_conditionals(physical_receipt_schema, modified):
+        fail("physical-device schema policy must reject matrix receipts without withheld raw device inventory evidence")
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as bad_matrix_counts:
+        modified = json.loads(json.dumps(physical_matrix_receipt))
+        modified["matrix"]["deviceAliasCount"] = modified["matrix"]["deviceAliasCount"] + 1
+        json.dump(modified, bad_matrix_counts)
+        bad_matrix_counts.flush()
+        matrix_counts = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-physical-device-receipt",
+                bad_matrix_counts.name,
+                "--mode",
+                "matrix",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if matrix_counts.returncode == 0:
+        fail("physical-device matrix receipts must reject matrix counts that do not match alias lists")
     adopting_physical = (ROOT / "docs" / "adopting-ios-physical-device.md").read_text(encoding="utf-8")
     adapter_contract = (ROOT / "docs" / "adapter-contract.md").read_text(encoding="utf-8")
     if "interactionCommand" not in adopting_physical or "approved-app-interacted" not in adopting_physical:
         fail("iOS physical-device adoption docs must document interaction promotion")
     if "physicalDevice.interactionCommand" not in adapter_contract:
         fail("adapter contract docs must document physicalDevice.interactionCommand")
+    if "visualCommand" not in adopting_physical or "approved-sterile-visual-attested" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document visual promotion")
+    if "physicalDevice.visualCommand" not in adapter_contract:
+        fail("adapter contract docs must document physicalDevice.visualCommand")
+    if "accessibilityCommand" not in adopting_physical or "approved-accessibility-assertions-checked" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document accessibility promotion")
+    if "physicalDevice.accessibilityCommand" not in adapter_contract:
+        fail("adapter contract docs must document physicalDevice.accessibilityCommand")
+    if "wdaCommand" not in adopting_physical or "approved-wda-session-attested" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document WDA promotion")
+    if "physicalDevice.wdaCommand" not in adapter_contract or "wdaOptIn" not in adapter_contract:
+        fail("adapter contract docs must document physicalDevice WDA opt-in")
+    if "matrixCommand" not in adopting_physical or "approved-device-matrix-covered" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document matrix promotion")
+    if (
+        "physicalDevice.matrixCommand" not in adapter_contract
+        or "matrix-coverage" not in adapter_contract
+        or "deviceTest.ios.matrix" not in adapter_contract
+    ):
+        fail("adapter contract docs must document physicalDevice matrix coverage")
     run([
         "python3",
         "scripts/aak.py",
@@ -1074,8 +2268,8 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must validate the adapter contract before command preparation")
         if "validate-ios-physical-device-receipt" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must validate the receipt")
-        if "options: [readiness, smoke, interaction]" not in ios_physical_workflow_text:
-            fail("iOS physical-device workflow must expose interaction dispatch mode")
+        if "options: [readiness, smoke, interaction, visual, accessibility, wda, matrix]" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must expose executable matrix dispatch mode")
         if "ref: main" in ios_physical_workflow_text:
             fail("iOS physical-device workflow must not checkout mutable Apple Agent Kit main")
         if "ref: 0123456789abcdef0123456789abcdef01234567" not in ios_physical_workflow_text:
@@ -1109,6 +2303,85 @@ def check_cli() -> None:
             or (validate_receipt_index >= 0 and rendered_private_env_index > validate_receipt_index)
         ):
             fail("iOS physical-device private env must be scoped to the command step")
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as readiness_only_adapter:
+            modified = load_json("templates/adapter.example.json")
+            modified["deviceTest"]["ios"]["ladder"] = [
+                rung
+                for rung in modified["deviceTest"]["ios"]["ladder"]
+                if rung["id"] == "readiness"
+            ]
+            json.dump(modified, readiness_only_adapter)
+            readiness_only_adapter.flush()
+            readiness_output = Path(output) / "readiness-only"
+            run([
+                "python3",
+                "scripts/aak.py",
+                "render-workflows",
+                "--adapter",
+                readiness_only_adapter.name,
+                "--output",
+                str(readiness_output),
+                "--force",
+            ])
+        readiness_only_workflow_text = (readiness_output / "ios-physical-device.yml").read_text(encoding="utf-8")
+        if "options: [readiness]" not in readiness_only_workflow_text:
+            fail("iOS physical-device workflow must expose only executable deviceTest rungs")
+        if "default: readiness" not in readiness_only_workflow_text:
+            fail("iOS physical-device workflow must keep readiness as default when readiness is the only mode")
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as smoke_only_adapter:
+            modified = load_json("templates/adapter.example.json")
+            modified["deviceTest"]["ios"]["ladder"] = [
+                rung
+                for rung in modified["deviceTest"]["ios"]["ladder"]
+                if rung["id"] == "smoke"
+            ]
+            json.dump(modified, smoke_only_adapter)
+            smoke_only_adapter.flush()
+            smoke_only_output = Path(output) / "smoke-only"
+            run([
+                "python3",
+                "scripts/aak.py",
+                "render-workflows",
+                "--adapter",
+                smoke_only_adapter.name,
+                "--output",
+                str(smoke_only_output),
+                "--force",
+            ])
+        smoke_only_workflow_text = (smoke_only_output / "ios-physical-device.yml").read_text(encoding="utf-8")
+        if "options: [smoke]" not in smoke_only_workflow_text:
+            fail("iOS physical-device workflow must expose a smoke-only executable ladder")
+        if "default: smoke" not in smoke_only_workflow_text:
+            fail("iOS physical-device workflow default must match the first rendered dispatch mode")
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_smoke_command_adapter:
+            modified = load_json("templates/adapter.example.json")
+            modified["physicalDevice"].pop("smokeCommand", None)
+            modified["deviceTest"]["ios"]["ladder"] = [
+                rung
+                for rung in modified["deviceTest"]["ios"]["ladder"]
+                if rung["id"] in {"readiness", "smoke"}
+            ]
+            json.dump(modified, missing_smoke_command_adapter)
+            missing_smoke_command_adapter.flush()
+            missing_smoke_output = Path(output) / "missing-smoke-command"
+            missing_smoke_render = subprocess.run(
+                [
+                    "python3",
+                    "scripts/aak.py",
+                    "render-workflows",
+                    "--adapter",
+                    missing_smoke_command_adapter.name,
+                    "--output",
+                    str(missing_smoke_output),
+                    "--force",
+                ],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        if missing_smoke_render.returncode == 0:
+            fail("iOS physical-device workflow rendering must reject executable rungs without commands")
         if '--approval "${{ github.event.inputs.approval }}"' in ios_physical_workflow_text:
             fail("iOS physical-device workflow must not interpolate approval directly into shell commands")
         if '--approval-ref "${{ github.event.inputs.approval_ref }}"' in ios_physical_workflow_text:

@@ -22,18 +22,41 @@ The private adapter must include an iOS platform with a private physical device 
     "deviceAlias": "preview-iphone",
     "readinessCommand": "make ios-device-readiness",
     "smokeCommand": "make ios-device-smoke",
+    "interactionCommand": "make ios-device-interaction",
+    "visualCommand": "make ios-device-visual",
+    "accessibilityCommand": "make ios-device-accessibility",
+    "wdaCommand": "make ios-device-wda",
+    "matrixCommand": "make ios-device-matrix",
+    "wdaOptIn": true,
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
-    "allowedEvidence": ["result-bundles", "hashes"],
+    "allowedEvidence": ["result-bundles", "hashes", "sterile-screenshots", "accessibility-assertions", "wda-session-assertions", "matrix-coverage"],
     "allowedArtifactGlobs": [
       "artifacts/ios-physical-device/ios-physical-device.receipt.json",
       "artifacts/ios-physical-device/*.log",
-      "artifacts/ios-physical-device/*.xcresult"
+      "artifacts/ios-physical-device/*.xcresult",
+      "artifacts/ios-physical-device/*.png"
     ]
   }
 }
 ```
 
 Adapters with a `physicalDevice` block must also set `ci.appleAgentKitRef` to a pinned Apple Agent Kit commit SHA. Do not run mutable `main` code on a self-hosted physical-device runner with private adapter secrets.
+
+## Device Test Ladder
+
+AAK uses `deviceTest.ios.ladder` as the public vocabulary for the iOS physical-device promotion ladder. It is optional, but recommended once a repo moves beyond readiness.
+
+Current executable rungs are:
+
+- `readiness`: maps to workflow `mode=readiness` and `physicalDevice.readinessCommand`
+- `smoke`: maps to workflow `mode=smoke` and `physicalDevice.smokeCommand`
+- `interaction`: maps to workflow `mode=interaction` and `physicalDevice.interactionCommand`
+- `visual`: maps to workflow `mode=visual` and `physicalDevice.visualCommand` when screenshots are `sterile-only` and `physicalDevice.allowedEvidence` includes `sterile-screenshots`
+- `accessibility`: maps to workflow `mode=accessibility` and `physicalDevice.accessibilityCommand` when `privacy.rawAccessibilityTrees` is `false` and `physicalDevice.allowedEvidence` includes `accessibility-assertions`
+- `wda`: maps to workflow `mode=wda` and `physicalDevice.wdaCommand` only when `physicalDevice.wdaOptIn` is `true` and `physicalDevice.allowedEvidence` includes `wda-session-assertions`
+- `matrix`: maps to workflow `mode=matrix` and `physicalDevice.matrixCommand` when `deviceTest.ios.matrix` declares alias-only device and OS metadata and `physicalDevice.allowedEvidence` includes `matrix-coverage`
+
+The rendered `ios-physical-device.yml` workflow exposes only executable current rungs as dispatch choices. `validate-adapter` rejects a rung marked `executable` unless the adapter carries the command, policy, privacy, and rung-specific metadata required for that mode.
 
 `prepare-ios-physical-device` exports:
 
@@ -143,6 +166,7 @@ The interaction receipt must use `mode: "interaction"` and, when `result: "succe
 - `installAttempted: true`
 - `launchAttempted: true`
 - `wdaAttempted: false`
+- optional `deviceTest.rung: "interaction"` metadata when adopters want receipts to name the ladder rung explicitly
 - a successful command with `class: "ios-physical-interaction"`
 - `approved-app-installed`, `approved-app-launched`, and `approved-app-interacted` in `evidence.expectedEvents`
 - `privacy.screenshots: "none"`
@@ -160,12 +184,186 @@ python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-rece
   --json
 ```
 
+## Visual Promotion
+
+Visual is the next rung after interaction. It proves the approved preview app was installed, launched, and reached one approved sterile visual state without publishing personal screenshots, raw accessibility trees, raw device inventories, raw logs, or account content.
+
+The private adapter must add:
+
+```json
+{
+  "privacy": {
+    "screenshots": "sterile-only"
+  },
+  "physicalDevice": {
+    "visualCommand": "scripts/aak-ios-physical-visual.sh",
+    "allowedEvidence": ["result-bundles", "hashes", "sterile-screenshots"]
+  }
+}
+```
+
+The visual receipt must use `mode: "visual"` and, when `result: "succeeded"`, must include:
+
+- `installAttempted: true`
+- `launchAttempted: true`
+- `wdaAttempted: false`
+- optional `deviceTest.rung: "visual"` metadata when adopters want receipts to name the ladder rung explicitly
+- a successful command with `class: "ios-physical-visual"`
+- `approved-app-installed`, `approved-app-launched`, and `approved-sterile-visual-attested` in `evidence.expectedEvents`
+- `privacy.screenshots: "sterile-only"`
+- `privacy.rawAccessibilityTrees: false`
+- `sterile-screenshots` in `evidence.withheld` when the proof uses a no-upload visual attestation
+
+Validate a visual receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --mode visual \
+  --approval-ref opaque-visual-approval-001 \
+  --verify-artifacts \
+  --json
+```
+
+## Accessibility Promotion
+
+Accessibility is the next rung after visual policy. It proves the approved preview app was installed, launched, and passed approved sanitized accessibility assertions without publishing raw accessibility trees, screenshots, raw device inventories, raw logs, or account content.
+
+The private adapter must add:
+
+```json
+{
+  "privacy": {
+    "rawAccessibilityTrees": false
+  },
+  "physicalDevice": {
+    "accessibilityCommand": "scripts/aak-ios-physical-accessibility.sh",
+    "allowedEvidence": ["result-bundles", "hashes", "accessibility-assertions"]
+  }
+}
+```
+
+The accessibility receipt must use `mode: "accessibility"` and, when `result: "succeeded"`, must include:
+
+- `installAttempted: true`
+- `launchAttempted: true`
+- `wdaAttempted: false`
+- optional `deviceTest.rung: "accessibility"` metadata when adopters want receipts to name the ladder rung explicitly
+- a successful command with `class: "ios-physical-accessibility"`
+- `approved-app-installed`, `approved-app-launched`, and `approved-accessibility-assertions-checked` in `evidence.expectedEvents`
+- `privacy.screenshots: "none"`
+- `privacy.rawAccessibilityTrees: false`
+- `raw-accessibility-trees` in `evidence.withheld`
+
+Validate an accessibility receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --mode accessibility \
+  --approval-ref opaque-accessibility-approval-001 \
+  --verify-artifacts \
+  --json
+```
+
+## WDA/Appium Promotion
+
+WDA/Appium is an explicit opt-in rung after accessibility policy. It proves the approved preview app was installed, launched, and exercised through an approved WDA/Appium session without publishing raw session logs, raw accessibility trees, screenshots, raw device inventories, or account content.
+
+The private adapter must add:
+
+```json
+{
+  "physicalDevice": {
+    "wdaCommand": "scripts/aak-ios-physical-wda.sh",
+    "wdaOptIn": true,
+    "allowedEvidence": ["result-bundles", "hashes", "wda-session-assertions"]
+  }
+}
+```
+
+The WDA receipt must use `mode: "wda"` and, when `result: "succeeded"`, must include:
+
+- `installAttempted: true`
+- `launchAttempted: true`
+- `wdaAttempted: true`
+- optional `deviceTest.rung: "wda"` metadata when adopters want receipts to name the ladder rung explicitly
+- a successful command with `class: "ios-physical-wda"`
+- `approved-app-installed`, `approved-app-launched`, and `approved-wda-session-attested` in `evidence.expectedEvents`
+- `privacy.screenshots: "none"`
+- `privacy.rawAccessibilityTrees: false`
+- `raw-wda-session` in `evidence.withheld`
+
+Validate a WDA receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --mode wda \
+  --approval-ref opaque-wda-approval-001 \
+  --verify-artifacts \
+  --json
+```
+
+## Matrix Promotion
+
+Matrix is the next rung after explicit WDA/Appium policy when a team wants to prove approved device and OS alias coverage without publishing real inventories, device names, OS build strings, UDIDs, serial numbers, runner details, screenshots, raw accessibility trees, or raw WDA session evidence.
+
+The private adapter must add:
+
+```json
+{
+  "physicalDevice": {
+    "matrixCommand": "scripts/aak-ios-physical-matrix.sh",
+    "allowedEvidence": ["result-bundles", "hashes", "matrix-coverage"]
+  },
+  "deviceTest": {
+    "ios": {
+      "matrix": {
+        "deviceAliases": ["preview-primary", "preview-secondary"],
+        "osVersionAliases": ["ios-current", "ios-previous"],
+        "minimumDeviceCount": 2,
+        "minimumOSVersionCount": 2
+      }
+    }
+  }
+}
+```
+
+The matrix receipt must use `mode: "matrix"` and, when `result: "succeeded"`, must include:
+
+- `installAttempted: true`
+- `launchAttempted: true`
+- `wdaAttempted: false`
+- optional `deviceTest.rung: "matrix"` metadata when adopters want receipts to name the ladder rung explicitly
+- a successful command with `class: "ios-physical-matrix"`
+- `approved-app-installed`, `approved-app-launched`, and `approved-device-matrix-covered` in `evidence.expectedEvents`
+- `privacy.screenshots: "none"`
+- `privacy.rawAccessibilityTrees: false`
+- `raw-device-inventory` in `evidence.withheld`
+- a `matrix` block whose counts match the covered alias lists
+
+Validate a matrix receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-physical-device-receipt \
+  artifacts/ios-physical-device/ios-physical-device.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --mode matrix \
+  --approval-ref opaque-matrix-approval-001 \
+  --verify-artifacts \
+  --json
+```
+
 ## Privacy Rules
 
 - The public repo must never contain the real device name, UDID, serial number, host identity, signing team, runner label, local path, or private command inventory.
 - `privacy.rawAccessibilityTrees` must be `false`.
 - `privacy.redactSecrets` must be `true`.
-- `privacy.screenshots` must be `none` for readiness. Use `sterile-only` only for approved fixture or demo surfaces.
+- `privacy.screenshots` must be `none` for readiness, smoke, interaction, accessibility, WDA/Appium, and matrix. Use `sterile-only` only for approved fixture, demo, or visual-rung surfaces.
 - Artifact paths must be relative and sanitized.
 - Raw device inventories, raw logs, screenshots, and accessibility trees stay private unless an adapter policy explicitly allows sterile evidence.
 

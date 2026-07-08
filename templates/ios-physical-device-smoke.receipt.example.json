@@ -9,6 +9,11 @@
   "completedAt": "2026-07-05T00:03:00Z",
   "result": "succeeded",
   "mode": "smoke",
+  "deviceTest": {
+    "rung": "smoke",
+    "status": "executable",
+    "backend": "physicalDevice"
+  },
   "approval": {
     "mode": "explicit-private-approval",
     "approvalRef": "example-approval-001"

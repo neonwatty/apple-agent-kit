@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-07T00:00:00Z",
+  "completedAt": "2026-07-07T00:03:00Z",
+  "result": "succeeded",
+  "mode": "visual",
+  "deviceTest": {
+    "rung": "visual",
+    "status": "executable",
+    "backend": "physicalDevice"
+  },
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": true,
+    "launchAttempted": true,
+    "wdaAttempted": false
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-visual-preflight",
+      "class": "ios-physical-readiness",
+      "summary": "Checked approved preview-device readiness before visual proof",
+      "durationSeconds": 4,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-visual-install-launch",
+      "class": "ios-physical-smoke",
+      "summary": "Installed and launched approved preview app before visual proof",
+      "durationSeconds": 24,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-visual-attestation",
+      "class": "ios-physical-visual",
+      "summary": "Attested an approved sterile visual state without WDA, raw screenshots, or raw accessibility capture",
+      "durationSeconds": 7,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked",
+      "automation-mode-ready",
+      "approved-app-installed",
+      "approved-app-launched",
+      "approved-sterile-visual-attested"
+    ],
+    "observedEventCount": 8,
+    "artifacts": [],
+    "withheld": [
+      {
+        "label": "sterile-screenshots",
+        "reason": "visual proof used a private no-upload sterile screenshot attestation; screenshot files are not committed or uploaded by this public fixture"
+      },
+      {
+        "label": "raw-preflight-log",
+        "reason": "raw preflight output can include device names, host paths, signing identities, and private identifiers"
+      },
+      {
+        "label": "raw-install-launch-log",
+        "reason": "raw install and launch output can include app paths, device metadata, and private identifiers"
+      },
+      {
+        "label": "raw-visual-capture-log",
+        "reason": "raw visual capture output can include private app, account, device, or local path details"
+      },
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private identifiers"
+      },
+      {
+        "label": "raw-accessibility-trees",
+        "reason": "raw accessibility trees can include private app and account content"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "sterile-only",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "The approved preview app was installed and launched only when the visual command succeeded.",
+      "Exactly one approved sterile visual state was attested privately.",
+      "No WDA or Appium session was attempted.",
+      "No screenshot file or raw accessibility tree is uploaded by this public fixture.",
+      "Raw device inventory, preflight logs, install-launch logs, and visual capture logs were withheld."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked approved device readiness, lock state, Automation Mode readiness, install and launch success, approved sterile visual attestation, no WDA, no raw accessibility capture, adapter target match, expected visual events, command exit codes, and no uploaded screenshot artifact."
+}

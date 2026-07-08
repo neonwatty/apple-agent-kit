@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-07T00:00:00Z",
+  "completedAt": "2026-07-07T00:05:00Z",
+  "result": "succeeded",
+  "mode": "matrix",
+  "deviceTest": {
+    "rung": "matrix",
+    "status": "executable",
+    "backend": "physicalDevice"
+  },
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": true,
+    "launchAttempted": true,
+    "wdaAttempted": false
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-matrix-preflight",
+      "class": "ios-physical-readiness",
+      "summary": "Checked approved alias-only matrix readiness before coverage proof",
+      "durationSeconds": 6,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-matrix-install-launch",
+      "class": "ios-physical-smoke",
+      "summary": "Installed and launched approved preview app for matrix coverage aliases",
+      "durationSeconds": 36,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-matrix-coverage",
+      "class": "ios-physical-matrix",
+      "summary": "Attested approved alias-only device and OS matrix coverage with raw inventories withheld",
+      "durationSeconds": 20,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked",
+      "automation-mode-ready",
+      "approved-app-installed",
+      "approved-app-launched",
+      "approved-device-matrix-covered"
+    ],
+    "observedEventCount": 8,
+    "artifacts": [],
+    "withheld": [
+      {
+        "label": "raw-device-inventory",
+        "reason": "raw inventories can include real device names, UDIDs, serial numbers, OS build identifiers, host data, and local paths"
+      },
+      {
+        "label": "raw-preflight-log",
+        "reason": "raw preflight output can include device names, host paths, signing identities, and private identifiers"
+      },
+      {
+        "label": "raw-install-launch-log",
+        "reason": "raw install and launch output can include app paths, device metadata, and private identifiers"
+      },
+      {
+        "label": "screenshots",
+        "reason": "physical-device matrix proof does not require screenshot upload"
+      },
+      {
+        "label": "raw-accessibility-trees",
+        "reason": "raw accessibility trees can include private app and account content"
+      }
+    ]
+  },
+  "matrix": {
+    "deviceAliasCount": 2,
+    "osVersionAliasCount": 2,
+    "coveredDeviceAliases": ["preview-primary", "preview-secondary"],
+    "coveredOSVersionAliases": ["ios-current", "ios-previous"]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "The approved preview app was installed and launched only when the matrix command succeeded.",
+      "Matrix coverage used approved aliases only.",
+      "No real device identifiers, OS build identifiers, screenshots, or raw accessibility trees were uploaded.",
+      "Raw device inventories, preflight logs, and install-launch logs were withheld."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked approved alias-only device coverage, approved alias-only OS coverage, install and launch success, no WDA, no screenshots, no raw accessibility tree publication, adapter target match, expected matrix events, matrix counts, and command exit codes."
+}

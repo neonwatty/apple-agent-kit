@@ -29,6 +29,10 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 CODEX_CAPABILITIES = {"computer-use", "browser-use"}
 REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 RFC3339_DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+IOS_DEVICE_TEST_RUNGS = ("readiness", "smoke", "interaction", "visual", "accessibility", "wda", "matrix")
+IOS_PHYSICAL_DEVICE_MODES = ("readiness", "smoke", "interaction", "visual", "accessibility", "wda", "matrix")
+IOS_DEVICE_TEST_EXECUTABLE_RUNGS = set(IOS_PHYSICAL_DEVICE_MODES)
+IOS_DEVICE_TEST_FUTURE_RUNGS = set(IOS_DEVICE_TEST_RUNGS) - IOS_DEVICE_TEST_EXECUTABLE_RUNGS
 FORBIDDEN_CONTRACT_TEXT = [
     re.compile("BEGIN " + r"(RSA |OPENSSH |EC |DSA )?" + "PRIVATE " + "KEY"),
     re.compile(r"gh[pousr]_[A-Za-z0-9_]{20,}"),
@@ -164,6 +168,11 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "readinessCommand",
                 "smokeCommand",
                 "interactionCommand",
+                "visualCommand",
+                "accessibilityCommand",
+                "wdaCommand",
+                "matrixCommand",
+                "wdaOptIn",
                 "receiptPath",
                 "allowedEvidence",
                 "allowedArtifactGlobs",
@@ -171,10 +180,23 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
             }
             for key in sorted(set(physical_device) - allowed):
                 errors.append(f"adapter.physicalDevice.{key} is not allowed")
-            for key in ("deviceAlias", "readinessCommand", "smokeCommand", "interactionCommand", "receiptPath"):
+            for key in (
+                "deviceAlias",
+                "readinessCommand",
+                "smokeCommand",
+                "interactionCommand",
+                "visualCommand",
+                "accessibilityCommand",
+                "wdaCommand",
+                "matrixCommand",
+                "receiptPath",
+            ):
                 value = physical_device.get(key)
                 if value is not None and (not isinstance(value, str) or not value):
                     errors.append(f"adapter.physicalDevice.{key} must be a non-empty string when present")
+            wda_opt_in = physical_device.get("wdaOptIn")
+            if wda_opt_in is not None and not isinstance(wda_opt_in, bool):
+                errors.append("adapter.physicalDevice.wdaOptIn must be a boolean when present")
             for key in ("allowedEvidence", "allowedArtifactGlobs"):
                 value = physical_device.get(key)
                 if value is not None:
@@ -196,6 +218,8 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
         ci_values = ci if isinstance(ci, dict) else {}
         if not isinstance(ci_values.get("appleAgentKitRef"), str) or not SHA_RE.fullmatch(ci_values.get("appleAgentKitRef", "")):
             errors.append("adapter.ci.appleAgentKitRef is required when adapter.physicalDevice is configured")
+
+    validate_device_test(adapter, errors)
 
     return errors
 
@@ -256,6 +280,174 @@ def validate_private_env(value: Any, errors: list[str], path: str) -> dict[str, 
             continue
         private_env[key] = env_value
     return private_env
+
+
+def validate_device_test(adapter: dict[str, Any], errors: list[str]) -> None:
+    device_test = adapter.get("deviceTest")
+    if device_test is None:
+        return
+    if not isinstance(device_test, dict):
+        errors.append("adapter.deviceTest must be an object when present")
+        return
+
+    reject_unknown_keys(device_test, {"ios"}, errors, "adapter.deviceTest")
+    ios = device_test.get("ios")
+    if ios is None:
+        return
+    if not isinstance(ios, dict):
+        errors.append("adapter.deviceTest.ios must be an object when present")
+        return
+
+    reject_unknown_keys(ios, {"ladder", "matrix"}, errors, "adapter.deviceTest.ios")
+    validate_device_test_matrix(ios.get("matrix"), errors)
+    ladder = ios.get("ladder")
+    if ladder is None:
+        return
+    if not isinstance(ladder, list) or not ladder:
+        errors.append("adapter.deviceTest.ios.ladder must be a non-empty list when present")
+        return
+
+    seen: set[str] = set()
+    command_field_by_rung = {
+        "readiness": "readinessCommand",
+        "smoke": "smokeCommand",
+        "interaction": "interactionCommand",
+        "visual": "visualCommand",
+        "accessibility": "accessibilityCommand",
+        "wda": "wdaCommand",
+        "matrix": "matrixCommand",
+    }
+    for index, rung in enumerate(ladder):
+        path = f"adapter.deviceTest.ios.ladder[{index}]"
+        if not isinstance(rung, dict):
+            errors.append(f"{path} must be an object")
+            continue
+
+        reject_unknown_keys(rung, {"id", "status", "backend", "mode", "policy"}, errors, path)
+        rung_id = require_string(rung, "id", errors, path)
+        status = require_string(rung, "status", errors, path)
+        backend = rung.get("backend")
+        mode = rung.get("mode")
+        policy = rung.get("policy")
+
+        if rung_id and rung_id not in IOS_DEVICE_TEST_RUNGS:
+            errors.append(f"{path}.id must be one of {', '.join(IOS_DEVICE_TEST_RUNGS)}")
+        if rung_id in seen:
+            errors.append(f"{path}.id duplicates an earlier device-test rung")
+        if rung_id:
+            seen.add(rung_id)
+
+        if status and status not in {"executable", "planned", "blocked"}:
+            errors.append(f"{path}.status must be executable, planned, or blocked")
+        if backend is not None and (not isinstance(backend, str) or not backend):
+            errors.append(f"{path}.backend must be a non-empty string when present")
+        if mode is not None and (not isinstance(mode, str) or not mode):
+            errors.append(f"{path}.mode must be a non-empty string when present")
+        if policy is not None and (not isinstance(policy, str) or not policy):
+            errors.append(f"{path}.policy must be a non-empty string when present")
+
+        if status == "executable":
+            if rung_id not in IOS_DEVICE_TEST_EXECUTABLE_RUNGS:
+                errors.append(f"{path}.status must not be executable until the {rung_id} rung has a public runner policy")
+            if backend != "physicalDevice":
+                errors.append(f"{path}.backend must be physicalDevice for executable iOS device-test rungs")
+            if mode != rung_id:
+                errors.append(f"{path}.mode must match id for executable iOS device-test rungs")
+            command_field = command_field_by_rung.get(rung_id)
+            physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+            if command_field and (not isinstance(physical.get(command_field), str) or not physical.get(command_field)):
+                errors.append(f"{path}.id {rung_id} requires adapter.physicalDevice.{command_field}")
+            if rung_id == "visual":
+                physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+                privacy = adapter.get("privacy") if isinstance(adapter.get("privacy"), dict) else {}
+                allowed_evidence = physical.get("allowedEvidence") if isinstance(physical, dict) else []
+                if privacy.get("screenshots") != "sterile-only":
+                    errors.append(f"{path}.id visual requires adapter.privacy.screenshots to be sterile-only")
+                if not isinstance(allowed_evidence, list) or "sterile-screenshots" not in allowed_evidence:
+                    errors.append(f"{path}.id visual requires adapter.physicalDevice.allowedEvidence to include sterile-screenshots")
+            if rung_id == "accessibility":
+                physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+                privacy = adapter.get("privacy") if isinstance(adapter.get("privacy"), dict) else {}
+                allowed_evidence = physical.get("allowedEvidence") if isinstance(physical, dict) else []
+                if privacy.get("rawAccessibilityTrees") is not False:
+                    errors.append(f"{path}.id accessibility requires adapter.privacy.rawAccessibilityTrees to be false")
+                if not isinstance(allowed_evidence, list) or "accessibility-assertions" not in allowed_evidence:
+                    errors.append(f"{path}.id accessibility requires adapter.physicalDevice.allowedEvidence to include accessibility-assertions")
+            if rung_id == "wda":
+                physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+                privacy = adapter.get("privacy") if isinstance(adapter.get("privacy"), dict) else {}
+                allowed_evidence = physical.get("allowedEvidence") if isinstance(physical, dict) else []
+                if physical.get("wdaOptIn") is not True:
+                    errors.append(f"{path}.id wda requires adapter.physicalDevice.wdaOptIn to be true")
+                if privacy.get("rawAccessibilityTrees") is not False:
+                    errors.append(f"{path}.id wda requires adapter.privacy.rawAccessibilityTrees to be false")
+                if not isinstance(allowed_evidence, list) or "wda-session-assertions" not in allowed_evidence:
+                    errors.append(f"{path}.id wda requires adapter.physicalDevice.allowedEvidence to include wda-session-assertions")
+            if rung_id == "matrix":
+                physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+                allowed_evidence = physical.get("allowedEvidence") if isinstance(physical, dict) else []
+                matrix = ios.get("matrix")
+                if not isinstance(allowed_evidence, list) or "matrix-coverage" not in allowed_evidence:
+                    errors.append(f"{path}.id matrix requires adapter.physicalDevice.allowedEvidence to include matrix-coverage")
+                if not isinstance(matrix, dict):
+                    errors.append(f"{path}.id matrix requires adapter.deviceTest.ios.matrix")
+        elif rung_id in IOS_DEVICE_TEST_FUTURE_RUNGS and mode is not None:
+            errors.append(f"{path}.mode must be omitted until the {rung_id} rung is executable")
+
+
+def validate_safe_id_list(value: Any, errors: list[str], path: str) -> list[str]:
+    if not isinstance(value, list) or not value:
+        errors.append(f"{path} must be a non-empty list of sanitized aliases")
+        return []
+    aliases: list[str] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        item_path = f"{path}[{index}]"
+        if not isinstance(item, str) or not item:
+            errors.append(f"{item_path} must be a non-empty string")
+            continue
+        if not SAFE_ID_RE.fullmatch(item):
+            errors.append(f"{item_path} must be a sanitized alias")
+            continue
+        if item in seen:
+            errors.append(f"{item_path} duplicates an earlier alias")
+            continue
+        seen.add(item)
+        aliases.append(item)
+    return aliases
+
+
+def validate_positive_int(value: Any, errors: list[str], path: str) -> int:
+    if not is_integer(value) or value < 1:
+        errors.append(f"{path} must be a positive integer")
+        return 0
+    return int(value)
+
+
+def validate_device_test_matrix(matrix: Any, errors: list[str]) -> None:
+    if matrix is None:
+        return
+    if not isinstance(matrix, dict):
+        errors.append("adapter.deviceTest.ios.matrix must be an object when present")
+        return
+    reject_unknown_keys(
+        matrix,
+        {"deviceAliases", "osVersionAliases", "minimumDeviceCount", "minimumOSVersionCount"},
+        errors,
+        "adapter.deviceTest.ios.matrix",
+    )
+    device_aliases = validate_safe_id_list(matrix.get("deviceAliases"), errors, "adapter.deviceTest.ios.matrix.deviceAliases")
+    os_aliases = validate_safe_id_list(matrix.get("osVersionAliases"), errors, "adapter.deviceTest.ios.matrix.osVersionAliases")
+    min_devices = validate_positive_int(
+        matrix.get("minimumDeviceCount"), errors, "adapter.deviceTest.ios.matrix.minimumDeviceCount"
+    )
+    min_os = validate_positive_int(
+        matrix.get("minimumOSVersionCount"), errors, "adapter.deviceTest.ios.matrix.minimumOSVersionCount"
+    )
+    if min_devices and device_aliases and min_devices > len(device_aliases):
+        errors.append("adapter.deviceTest.ios.matrix.minimumDeviceCount must not exceed deviceAliases count")
+    if min_os and os_aliases and min_os > len(os_aliases):
+        errors.append("adapter.deviceTest.ios.matrix.minimumOSVersionCount must not exceed osVersionAliases count")
 
 
 def has_glob_metachar(value: str) -> bool:
@@ -934,12 +1126,14 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
             "completedAt",
             "result",
             "mode",
+            "deviceTest",
             "approval",
             "target",
             "preflight",
             "commands",
             "evidence",
             "privacy",
+            "matrix",
             "strongestAttemptedDisproof",
         },
         errors,
@@ -964,8 +1158,28 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
     if result and result not in {"succeeded", "failed", "canceled", "skipped", "timed-out"}:
         errors.append("result has an unsupported value")
     receipt_mode = require_string(receipt, "mode", errors, "root")
-    if receipt_mode and receipt_mode not in {"readiness", "smoke", "interaction"}:
-        errors.append("mode must be readiness, smoke, or interaction")
+    if receipt_mode and receipt_mode not in IOS_PHYSICAL_DEVICE_MODES:
+        errors.append("mode must be readiness, smoke, interaction, visual, accessibility, wda, or matrix")
+    if receipt_mode != "matrix" and "matrix" in receipt:
+        errors.append("matrix is only allowed for matrix receipts")
+
+    device_test = receipt.get("deviceTest")
+    if device_test is not None:
+        if not isinstance(device_test, dict):
+            errors.append("deviceTest must be an object when present")
+        else:
+            reject_unknown_keys(device_test, {"rung", "status", "backend"}, errors, "deviceTest")
+            rung = require_string(device_test, "rung", errors, "deviceTest")
+            status = require_string(device_test, "status", errors, "deviceTest")
+            backend = require_string(device_test, "backend", errors, "deviceTest")
+            if rung and rung not in IOS_DEVICE_TEST_RUNGS:
+                errors.append(f"deviceTest.rung must be one of {', '.join(IOS_DEVICE_TEST_RUNGS)}")
+            if rung and receipt_mode and rung != receipt_mode:
+                errors.append("deviceTest.rung must match receipt mode for executable physical-device receipts")
+            if status and status != "executable":
+                errors.append("deviceTest.status must be executable for physical-device receipts")
+            if backend and backend != "physicalDevice":
+                errors.append("deviceTest.backend must be physicalDevice for physical-device receipts")
 
     approval = require_object(receipt, "approval", errors, "root")
     reject_unknown_keys(approval, {"mode", "approvalRef"}, errors, "approval")
@@ -1012,6 +1226,32 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
             for key in ("installAttempted", "launchAttempted"):
                 if not target.get(key):
                     errors.append(f"target.{key} must be true for succeeded interaction receipts")
+    if receipt_mode == "visual":
+        if target.get("wdaAttempted"):
+            errors.append("target.wdaAttempted must be false for visual receipts until WDA evidence policy exists")
+        if result == "succeeded":
+            for key in ("installAttempted", "launchAttempted"):
+                if not target.get(key):
+                    errors.append(f"target.{key} must be true for succeeded visual receipts")
+    if receipt_mode == "accessibility":
+        if target.get("wdaAttempted"):
+            errors.append("target.wdaAttempted must be false for accessibility receipts until WDA evidence policy exists")
+        if result == "succeeded":
+            for key in ("installAttempted", "launchAttempted"):
+                if not target.get(key):
+                    errors.append(f"target.{key} must be true for succeeded accessibility receipts")
+    if receipt_mode == "wda":
+        if result == "succeeded":
+            for key in ("installAttempted", "launchAttempted", "wdaAttempted"):
+                if not target.get(key):
+                    errors.append(f"target.{key} must be true for succeeded WDA receipts")
+    if receipt_mode == "matrix":
+        if target.get("wdaAttempted"):
+            errors.append("target.wdaAttempted must be false for matrix receipts")
+        if result == "succeeded":
+            for key in ("installAttempted", "launchAttempted"):
+                if not target.get(key):
+                    errors.append(f"target.{key} must be true for succeeded matrix receipts")
 
     preflight = require_object(receipt, "preflight", errors, "root")
     reject_unknown_keys(
@@ -1031,7 +1271,7 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
 
     commands = receipt.get("commands")
     validate_receipt_commands(commands, errors)
-    if receipt_mode in {"smoke", "interaction"} and result == "succeeded" and isinstance(commands, list):
+    if receipt_mode in {"smoke", "interaction", "visual", "accessibility", "wda", "matrix"} and result == "succeeded" and isinstance(commands, list):
         for index, command in enumerate(commands):
             if not isinstance(command, dict):
                 continue
@@ -1042,6 +1282,18 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
     if receipt_mode == "interaction" and result == "succeeded" and isinstance(commands, list):
         if not any(isinstance(command, dict) and command.get("class") == "ios-physical-interaction" for command in commands):
             errors.append("commands must include an ios-physical-interaction command when interaction result is succeeded")
+    if receipt_mode == "visual" and result == "succeeded" and isinstance(commands, list):
+        if not any(isinstance(command, dict) and command.get("class") == "ios-physical-visual" for command in commands):
+            errors.append("commands must include an ios-physical-visual command when visual result is succeeded")
+    if receipt_mode == "accessibility" and result == "succeeded" and isinstance(commands, list):
+        if not any(isinstance(command, dict) and command.get("class") == "ios-physical-accessibility" for command in commands):
+            errors.append("commands must include an ios-physical-accessibility command when accessibility result is succeeded")
+    if receipt_mode == "wda" and result == "succeeded" and isinstance(commands, list):
+        if not any(isinstance(command, dict) and command.get("class") == "ios-physical-wda" for command in commands):
+            errors.append("commands must include an ios-physical-wda command when WDA result is succeeded")
+    if receipt_mode == "matrix" and result == "succeeded" and isinstance(commands, list):
+        if not any(isinstance(command, dict) and command.get("class") == "ios-physical-matrix" for command in commands):
+            errors.append("commands must include an ios-physical-matrix command when matrix result is succeeded")
 
     privacy = require_object(receipt, "privacy", errors, "root")
     reject_unknown_keys(privacy, {"screenshots", "rawAccessibilityTrees", "redactSecrets", "assertions"}, errors, "privacy")
@@ -1060,6 +1312,14 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
         errors.append("privacy.screenshots must be none for smoke receipts until sterile screenshot policy is promoted")
     if receipt_mode == "interaction" and screenshots_policy != "none":
         errors.append("privacy.screenshots must be none for interaction receipts until sterile screenshot policy is promoted")
+    if receipt_mode == "visual" and screenshots_policy != "sterile-only":
+        errors.append("privacy.screenshots must be sterile-only for visual receipts")
+    if receipt_mode == "accessibility" and screenshots_policy != "none":
+        errors.append("privacy.screenshots must be none for accessibility receipts")
+    if receipt_mode == "wda" and screenshots_policy != "none":
+        errors.append("privacy.screenshots must be none for WDA receipts")
+    if receipt_mode == "matrix" and screenshots_policy != "none":
+        errors.append("privacy.screenshots must be none for matrix receipts")
     assertions = privacy.get("assertions")
     if not isinstance(assertions, list) or not assertions or not all(isinstance(item, str) and item for item in assertions):
         errors.append("privacy.assertions must be a non-empty list of strings")
@@ -1078,12 +1338,134 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
             for event_name in ("approved-app-installed", "approved-app-launched", "approved-app-interacted"):
                 if event_name not in expected_events:
                     errors.append(f"evidence.expectedEvents must include {event_name} for succeeded interaction receipts")
+    if receipt_mode == "visual" and result == "succeeded":
+        expected_events = evidence.get("expectedEvents")
+        if isinstance(expected_events, list):
+            for event_name in ("approved-app-installed", "approved-app-launched", "approved-sterile-visual-attested"):
+                if event_name not in expected_events:
+                    errors.append(f"evidence.expectedEvents must include {event_name} for succeeded visual receipts")
+        withheld = evidence.get("withheld")
+        if isinstance(withheld, list):
+            if not any(isinstance(item, dict) and item.get("label") == "sterile-screenshots" for item in withheld):
+                errors.append("evidence.withheld must include sterile-screenshots for no-upload visual receipts")
+    if receipt_mode == "accessibility" and result == "succeeded":
+        expected_events = evidence.get("expectedEvents")
+        if isinstance(expected_events, list):
+            for event_name in ("approved-app-installed", "approved-app-launched", "approved-accessibility-assertions-checked"):
+                if event_name not in expected_events:
+                    errors.append(f"evidence.expectedEvents must include {event_name} for succeeded accessibility receipts")
+        withheld = evidence.get("withheld")
+        if isinstance(withheld, list):
+            if not any(isinstance(item, dict) and item.get("label") == "raw-accessibility-trees" for item in withheld):
+                errors.append("evidence.withheld must include raw-accessibility-trees for accessibility receipts")
+    if receipt_mode == "wda" and result == "succeeded":
+        expected_events = evidence.get("expectedEvents")
+        if isinstance(expected_events, list):
+            for event_name in ("approved-app-installed", "approved-app-launched", "approved-wda-session-attested"):
+                if event_name not in expected_events:
+                    errors.append(f"evidence.expectedEvents must include {event_name} for succeeded WDA receipts")
+        withheld = evidence.get("withheld")
+        if isinstance(withheld, list):
+            if not any(isinstance(item, dict) and item.get("label") == "raw-wda-session" for item in withheld):
+                errors.append("evidence.withheld must include raw-wda-session for WDA receipts")
+    if receipt_mode == "matrix" and result == "succeeded":
+        expected_events = evidence.get("expectedEvents")
+        if isinstance(expected_events, list):
+            for event_name in ("approved-app-installed", "approved-app-launched", "approved-device-matrix-covered"):
+                if event_name not in expected_events:
+                    errors.append(f"evidence.expectedEvents must include {event_name} for succeeded matrix receipts")
+        withheld = evidence.get("withheld")
+        if isinstance(withheld, list):
+            if not any(isinstance(item, dict) and item.get("label") == "raw-device-inventory" for item in withheld):
+                errors.append("evidence.withheld must include raw-device-inventory for matrix receipts")
+    if receipt_mode == "matrix":
+        validate_matrix_receipt_block(receipt.get("matrix"), errors, result=result)
 
     disproof = require_string(receipt, "strongestAttemptedDisproof", errors, "root")
     if disproof and len(disproof) > 500:
         errors.append("strongestAttemptedDisproof must be 500 characters or fewer")
 
     return errors
+
+
+def validate_matrix_receipt_block(matrix: Any, errors: list[str], *, result: str) -> None:
+    if not isinstance(matrix, dict):
+        errors.append("matrix must be an object for matrix receipts")
+        return
+    reject_unknown_keys(
+        matrix,
+        {"deviceAliasCount", "osVersionAliasCount", "coveredDeviceAliases", "coveredOSVersionAliases"},
+        errors,
+        "matrix",
+    )
+    device_count = matrix.get("deviceAliasCount")
+    os_count = matrix.get("osVersionAliasCount")
+    if not is_integer(device_count) or device_count < 0:
+        errors.append("matrix.deviceAliasCount must be a non-negative integer")
+    if not is_integer(os_count) or os_count < 0:
+        errors.append("matrix.osVersionAliasCount must be a non-negative integer")
+    devices = validate_safe_id_list(matrix.get("coveredDeviceAliases"), errors, "matrix.coveredDeviceAliases")
+    os_versions = validate_safe_id_list(matrix.get("coveredOSVersionAliases"), errors, "matrix.coveredOSVersionAliases")
+    if is_integer(device_count) and devices and device_count != len(devices):
+        errors.append("matrix.deviceAliasCount must match coveredDeviceAliases count")
+    if is_integer(os_count) and os_versions and os_count != len(os_versions):
+        errors.append("matrix.osVersionAliasCount must match coveredOSVersionAliases count")
+    if result == "succeeded":
+        if is_integer(device_count) and device_count < 1:
+            errors.append("matrix.deviceAliasCount must be positive when result is succeeded")
+        if is_integer(os_count) and os_count < 1:
+            errors.append("matrix.osVersionAliasCount must be positive when result is succeeded")
+
+
+def validate_matrix_receipt_against_adapter(receipt: dict[str, Any], adapter: dict[str, Any], errors: list[str]) -> None:
+    if receipt.get("mode") != "matrix":
+        return
+
+    matrix = receipt.get("matrix")
+    if not isinstance(matrix, dict):
+        return
+
+    adapter_matrix = (
+        (adapter.get("deviceTest") if isinstance(adapter.get("deviceTest"), dict) else {})
+        .get("ios", {})
+    )
+    if isinstance(adapter_matrix, dict):
+        adapter_matrix = adapter_matrix.get("matrix")
+    if not isinstance(adapter_matrix, dict):
+        errors.append("adapter.deviceTest.ios.matrix is required to validate matrix receipts")
+        return
+
+    covered_devices = sanitized_aliases_or_none(matrix.get("coveredDeviceAliases"))
+    covered_os_versions = sanitized_aliases_or_none(matrix.get("coveredOSVersionAliases"))
+    approved_devices = sanitized_aliases_or_none(adapter_matrix.get("deviceAliases"))
+    approved_os_versions = sanitized_aliases_or_none(adapter_matrix.get("osVersionAliases"))
+    min_devices = adapter_matrix.get("minimumDeviceCount")
+    min_os_versions = adapter_matrix.get("minimumOSVersionCount")
+
+    if covered_devices is not None and approved_devices is not None:
+        if not set(covered_devices).issubset(set(approved_devices)):
+            errors.append("matrix.coveredDeviceAliases must be approved by adapter.deviceTest.ios.matrix.deviceAliases")
+        if is_integer(min_devices) and len(covered_devices) < min_devices:
+            errors.append("matrix.coveredDeviceAliases must satisfy adapter.deviceTest.ios.matrix.minimumDeviceCount")
+
+    if covered_os_versions is not None and approved_os_versions is not None:
+        if not set(covered_os_versions).issubset(set(approved_os_versions)):
+            errors.append("matrix.coveredOSVersionAliases must be approved by adapter.deviceTest.ios.matrix.osVersionAliases")
+        if is_integer(min_os_versions) and len(covered_os_versions) < min_os_versions:
+            errors.append("matrix.coveredOSVersionAliases must satisfy adapter.deviceTest.ios.matrix.minimumOSVersionCount")
+
+
+def sanitized_aliases_or_none(value: Any) -> list[str] | None:
+    if not isinstance(value, list) or not value:
+        return None
+    aliases: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str) or not SAFE_ID_RE.fullmatch(item) or item in seen:
+            return None
+        seen.add(item)
+        aliases.append(item)
+    return aliases
 
 
 def validate_manual_remote_receipt_data(receipt: dict[str, Any]) -> list[str]:
@@ -1309,10 +1691,38 @@ def summarize_physical_device(physical_device: Any) -> dict[str, Any]:
         "deviceAliasConfigured": bool(physical_device.get("deviceAlias")),
         "readinessCommandConfigured": bool(physical_device.get("readinessCommand")),
         "smokeCommandConfigured": bool(physical_device.get("smokeCommand")),
+        "interactionCommandConfigured": bool(physical_device.get("interactionCommand")),
+        "visualCommandConfigured": bool(physical_device.get("visualCommand")),
+        "accessibilityCommandConfigured": bool(physical_device.get("accessibilityCommand")),
+        "wdaCommandConfigured": bool(physical_device.get("wdaCommand")),
+        "matrixCommandConfigured": bool(physical_device.get("matrixCommand")),
+        "wdaOptIn": physical_device.get("wdaOptIn") is True,
         "receiptPathConfigured": bool(physical_device.get("receiptPath")),
         "allowedEvidenceCount": len(physical_device.get("allowedEvidence") or []),
         "allowedArtifactGlobCount": len(physical_device.get("allowedArtifactGlobs") or []),
         "privateEnvCount": len(physical_device.get("privateEnv") or []),
+    }
+
+
+def summarize_device_test(device_test: Any) -> dict[str, Any]:
+    if not isinstance(device_test, dict):
+        return {"configured": False}
+    ladder = ((device_test.get("ios") or {}).get("ladder") or []) if isinstance(device_test.get("ios"), dict) else []
+    executable = [
+        rung.get("id")
+        for rung in ladder
+        if isinstance(rung, dict) and rung.get("status") == "executable" and rung.get("id") in IOS_DEVICE_TEST_EXECUTABLE_RUNGS
+    ]
+    planned = [
+        rung.get("id")
+        for rung in ladder
+        if isinstance(rung, dict) and rung.get("status") in {"planned", "blocked"}
+    ]
+    return {
+        "configured": bool(device_test),
+        "iosLadderRungCount": len(ladder) if isinstance(ladder, list) else 0,
+        "iosExecutableRungs": executable,
+        "iosFutureRungs": planned,
     }
 
 
@@ -1323,6 +1733,7 @@ def summarize_adapter(adapter: dict[str, Any]) -> dict[str, Any]:
         "ci": summarize_ci(adapter.get("ci")),
         "automation": summarize_automation(adapter.get("automation")),
         "physicalDevice": summarize_physical_device(adapter.get("physicalDevice")),
+        "deviceTest": summarize_device_test(adapter.get("deviceTest")),
         "privacy": summarize_privacy(adapter.get("privacy")),
     }
 
@@ -1474,10 +1885,12 @@ def command_validate_ios_physical_device_receipt_path(
     verified_artifacts: list[dict[str, Any]] = []
     allowed_artifact_paths: list[str] | None = None
     adapter_plan: dict[str, Any] | None = None
+    adapter_data: dict[str, Any] | None = None
     if adapter_path is not None:
         adapter, adapter_errors = load_and_validate_adapter(adapter_path.expanduser().resolve())
         errors.extend(adapter_errors)
         if adapter is not None:
+            adapter_data = adapter
             plan, plan_errors = build_ios_physical_device_plan(adapter, mode="receipt")
             errors.extend(plan_errors)
             adapter_plan = plan
@@ -1495,6 +1908,8 @@ def command_validate_ios_physical_device_receipt_path(
                 errors.append("target.deviceAlias must match adapter.physicalDevice.deviceAlias")
             if target.get("bundleIdentifier") != adapter_plan.get("bundleIdentifier"):
                 errors.append("target.bundleIdentifier must match adapter.platforms.ios.bundleIdentifier")
+        if adapter_data is not None:
+            validate_matrix_receipt_against_adapter(receipt, adapter_data, errors)
         if verify_artifacts:
             resolved_root = artifact_root.expanduser().resolve() if artifact_root is not None else Path.cwd().resolve()
             verified_artifacts, artifact_errors = verify_fixture_receipt_artifacts(
@@ -1632,8 +2047,8 @@ def build_fixture_ui_smoke_plan(adapter: dict[str, Any], *, platform_name: str =
 
 def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "readiness") -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
-    if mode not in {"readiness", "smoke", "interaction", "receipt"}:
-        errors.append("mode must be readiness, smoke, interaction, or receipt")
+    if mode not in {*IOS_PHYSICAL_DEVICE_MODES, "receipt"}:
+        errors.append("mode must be readiness, smoke, interaction, visual, accessibility, wda, or receipt")
 
     platforms = require_object(adapter, "platforms", errors, "adapter")
     ios_config = platforms.get("ios") if isinstance(platforms.get("ios"), dict) else {}
@@ -1657,11 +2072,19 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
     readiness_command = physical.get("readinessCommand")
     smoke_command = physical.get("smokeCommand")
     interaction_command = physical.get("interactionCommand")
+    visual_command = physical.get("visualCommand")
+    accessibility_command = physical.get("accessibilityCommand")
+    wda_command = physical.get("wdaCommand")
+    matrix_command = physical.get("matrixCommand")
     command = ""
     command_field = {
         "readiness": "readinessCommand",
         "smoke": "smokeCommand",
         "interaction": "interactionCommand",
+        "visual": "visualCommand",
+        "accessibility": "accessibilityCommand",
+        "wda": "wdaCommand",
+        "matrix": "matrixCommand",
     }.get(mode, "readinessCommand")
     if mode == "readiness":
         command = require_string(physical, "readinessCommand", errors, "adapter.physicalDevice")
@@ -1669,6 +2092,18 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
         command = require_string(physical, "smokeCommand", errors, "adapter.physicalDevice")
     elif mode == "interaction":
         command = require_string(physical, "interactionCommand", errors, "adapter.physicalDevice")
+    elif mode == "visual":
+        command = require_string(physical, "visualCommand", errors, "adapter.physicalDevice")
+    elif mode == "accessibility":
+        command = require_string(physical, "accessibilityCommand", errors, "adapter.physicalDevice")
+    elif mode == "wda":
+        command = require_string(physical, "wdaCommand", errors, "adapter.physicalDevice")
+    elif mode == "matrix":
+        command = require_string(physical, "matrixCommand", errors, "adapter.physicalDevice")
+        device_test = adapter.get("deviceTest") if isinstance(adapter.get("deviceTest"), dict) else {}
+        ios_device_test = device_test.get("ios") if isinstance(device_test.get("ios"), dict) else {}
+        if not isinstance(ios_device_test.get("matrix"), dict):
+            errors.append("adapter.deviceTest.ios.matrix is required for matrix physical-device proof")
     else:
         command = readiness_command if isinstance(readiness_command, str) else ""
         command_field = "readinessCommand"
@@ -1677,9 +2112,15 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
         ("readinessCommand", readiness_command),
         ("smokeCommand", smoke_command),
         ("interactionCommand", interaction_command),
+        ("visualCommand", visual_command),
+        ("accessibilityCommand", accessibility_command),
+        ("wdaCommand", wda_command),
+        ("matrixCommand", matrix_command),
     ):
         if value is not None and (not isinstance(value, str) or not value):
             errors.append(f"adapter.physicalDevice.{key} must be a non-empty string when present")
+    if mode == "wda" and physical.get("wdaOptIn") is not True:
+        errors.append("adapter.physicalDevice.wdaOptIn must be true for WDA physical-device proof")
 
     raw_ax = require_bool(privacy, "rawAccessibilityTrees", errors, "adapter.privacy")
     redact = require_bool(privacy, "redactSecrets", errors, "adapter.privacy")
@@ -1690,6 +2131,8 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
         errors.append("adapter.privacy.redactSecrets must be true")
     if screenshots and screenshots not in {"none", "sterile-only"}:
         errors.append("adapter.privacy.screenshots must be none or sterile-only")
+    if mode == "visual" and screenshots != "sterile-only":
+        errors.append("adapter.privacy.screenshots must be sterile-only for visual physical-device proof")
 
     receipt_path = physical.get("receiptPath") or "artifacts/ios-physical-device/ios-physical-device.receipt.json"
     if not isinstance(receipt_path, str) or not receipt_path:
@@ -1711,6 +2154,14 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
                     errors.append("adapter.physicalDevice.allowedArtifactGlobs must not include image globs unless privacy.screenshots is sterile-only")
                 if "sterile-screenshots" not in allowed_evidence:
                     errors.append("adapter.physicalDevice.allowedArtifactGlobs must not include image globs unless physicalDevice.allowedEvidence includes sterile-screenshots")
+        if mode == "visual" and "sterile-screenshots" not in allowed_evidence:
+            errors.append("adapter.physicalDevice.allowedEvidence must include sterile-screenshots for visual physical-device proof")
+        if mode == "accessibility" and "accessibility-assertions" not in allowed_evidence:
+            errors.append("adapter.physicalDevice.allowedEvidence must include accessibility-assertions for accessibility physical-device proof")
+        if mode == "wda" and "wda-session-assertions" not in allowed_evidence:
+            errors.append("adapter.physicalDevice.allowedEvidence must include wda-session-assertions for WDA physical-device proof")
+        if mode == "matrix" and "matrix-coverage" not in allowed_evidence:
+            errors.append("adapter.physicalDevice.allowedEvidence must include matrix-coverage for matrix physical-device proof")
 
     private_env = validate_private_env(physical.get("privateEnv") or {}, errors, "adapter.physicalDevice.privateEnv")
     artifact_paths = list(dict.fromkeys([receipt_path, *allowed_globs] if receipt_path else allowed_globs))
@@ -1726,7 +2177,7 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
             "receiptPath": receipt_path,
             "artifactPaths": artifact_paths,
             "privateEnv": private_env,
-            "physical_device_actions": mode in {"readiness", "smoke", "interaction"},
+            "physical_device_actions": mode in IOS_PHYSICAL_DEVICE_MODES,
         },
         errors,
     )
@@ -2047,6 +2498,33 @@ def render_github_env_block(private_env: dict[str, str], *, indent: str = "     
     return "\n".join(lines) + "\n"
 
 
+def ios_device_test_dispatch_modes(adapter: dict[str, Any]) -> list[str]:
+    device_test = adapter.get("deviceTest")
+    if not isinstance(device_test, dict):
+        return ["readiness", "smoke", "interaction"]
+    ios = device_test.get("ios")
+    if not isinstance(ios, dict):
+        return ["readiness", "smoke", "interaction"]
+    ladder = ios.get("ladder")
+    if not isinstance(ladder, list):
+        return ["readiness", "smoke", "interaction"]
+
+    modes: list[str] = []
+    for rung in ladder:
+        if not isinstance(rung, dict):
+            continue
+        mode = rung.get("mode")
+        if (
+            rung.get("status") == "executable"
+            and rung.get("backend") == "physicalDevice"
+            and isinstance(mode, str)
+            and mode in IOS_DEVICE_TEST_EXECUTABLE_RUNGS
+            and mode not in modes
+        ):
+            modes.append(mode)
+    return modes or ["readiness"]
+
+
 def render_text(template_name: str, text: str, adapter: dict[str, Any]) -> str:
     ci = adapter.get("ci") or {}
     macos_runner = ci.get("macosRunner") or "macos-15"
@@ -2065,6 +2543,10 @@ def render_text(template_name: str, text: str, adapter: dict[str, Any]) -> str:
     if template_name == "ios-physical-device.yml":
         label_text = "[" + ", ".join(physical_labels) + "]"
         text = re.sub(r"runs-on: \[[^\n]+\]", f"runs-on: {label_text}", text)
+        dispatch_modes = ios_device_test_dispatch_modes(adapter)
+        mode_text = "[" + ", ".join(dispatch_modes) + "]"
+        text = text.replace("        default: readiness\n        type: choice\n", f"        default: {dispatch_modes[0]}\n        type: choice\n")
+        text = re.sub(r"options: \[[^\n]+\]", f"options: {mode_text}", text)
         if SHA_RE.fullmatch(apple_agent_kit_ref):
             text = text.replace("ref: 0000000000000000000000000000000000000000", f"ref: {apple_agent_kit_ref}")
         plan, plan_errors = build_ios_physical_device_plan(adapter, mode="receipt")
@@ -2786,7 +3268,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     physical_receipt_parser.add_argument(
         "--mode",
-        choices=["readiness", "smoke", "interaction"],
+        choices=list(IOS_PHYSICAL_DEVICE_MODES),
         help="Expected physical-device mode from the workflow dispatch.",
     )
     physical_receipt_parser.add_argument(
@@ -2825,7 +3307,7 @@ def build_parser() -> argparse.ArgumentParser:
     physical_adapter_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
     physical_adapter_parser.add_argument(
         "--mode",
-        choices=["readiness", "smoke", "interaction"],
+        choices=list(IOS_PHYSICAL_DEVICE_MODES),
         default="readiness",
         help="Physical-device command mode to validate.",
     )
@@ -2841,7 +3323,7 @@ def build_parser() -> argparse.ArgumentParser:
     physical_prepare_parser.add_argument("--github-output", help="Optional GITHUB_OUTPUT file to populate.")
     physical_prepare_parser.add_argument("--approval", required=True, help="Approval token; must be ios-physical-device.")
     physical_prepare_parser.add_argument("--approval-ref", required=True, help="Private approval reference recorded in the receipt.")
-    physical_prepare_parser.add_argument("--mode", choices=["readiness", "smoke", "interaction"], default="readiness", help="Physical-device command mode to prepare.")
+    physical_prepare_parser.add_argument("--mode", choices=list(IOS_PHYSICAL_DEVICE_MODES), default="readiness", help="Physical-device command mode to prepare.")
     physical_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     physical_prepare_parser.set_defaults(func=command_prepare_ios_physical_device)
 
