@@ -56,6 +56,31 @@ The rendered `ios-physical-device.yml` workflow has `require_lab_health` enabled
 
 Set `require_lab_health` to `false` only for an explicitly approved phased-adoption run where the private repo has not yet wired `physicalDevice.labHealthCommand`. Keep it enabled for promotion runs beyond local bring-up.
 
+Before installing rendered workflows, run an adopter proof:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py prove-ios-physical-adopter \
+  --adapter .apple-agent-kit.json \
+  --repo . \
+  --json
+```
+
+The default proof is hardware-free. It validates the generic, lab-health, and selected physical-device adapter contracts, renders workflows into scratch space, and asserts that `ios-physical-device.yml` keeps `require_lab_health` default-on, validates the lab-health receipt, requires lab-health success before physical command preparation, reuses the same approval reference, and scopes private environment values to private command steps.
+
+For a private local dogfood run, add explicit approval and private execution:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py prove-ios-physical-adopter \
+  --adapter .apple-agent-kit.json \
+  --repo . \
+  --mode readiness \
+  --run-private \
+  --approval-ref opaque-adopter-proof-001 \
+  --json
+```
+
+The private run prepares and runs the lab-health command, validates the lab-health receipt, requires `result: "succeeded"`, then prepares and runs the selected physical-device command and validates its receipt and artifact hashes. Output stays sanitized to booleans, counts, command exit codes, receipt classes, and validation results; raw private command output should remain in private workspace artifacts.
+
 Validate the lab-health adapter and receipt with:
 
 ```bash

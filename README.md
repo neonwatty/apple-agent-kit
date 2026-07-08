@@ -97,6 +97,7 @@ python3 scripts/aak.py validate-fixture-ui-smoke-receipt templates/ios-simulator
 python3 scripts/aak.py hash-artifact artifacts/fixture-ui-smoke/fixture.log --json
 python3 scripts/aak.py prepare-ios-physical-device --adapter templates/adapter.example.json --script /tmp/aak-ios-physical-device.sh --approval ios-physical-device --approval-ref example-approval-001 --mode readiness --json
 python3 scripts/aak.py validate-ios-physical-device-receipt templates/ios-physical-device.receipt.example.json --json
+python3 scripts/aak.py prove-ios-physical-adopter --adapter templates/adapter.example.json --repo . --json
 python3 scripts/aak.py validate-manual-remote-job templates/manual-remote-pr-session.job-request.example.json --json
 python3 scripts/aak.py validate-manual-remote-receipt templates/manual-remote-pr-session.receipt.example.json --json
 ```
@@ -123,6 +124,8 @@ Use `assert-xcresult` after Xcode test runs to turn the result bundle into a pro
 See [Adopting the macOS CI Eligibility Lane](docs/adopting-macos-ci-eligibility.md), [Adopting macOS Fixture UI Smoke](docs/adopting-macos-fixture-ui-smoke.md), [Adopting the iOS CI Eligibility Lane](docs/adopting-ios-ci-eligibility.md), [Adopting iOS Simulator Fixture UI Smoke](docs/adopting-ios-simulator-fixture-ui-smoke.md), [Self-Hosted Runner Scope and Onboarding](docs/self-hosted-runner-scope-onboarding.md), the [Dedicated Mac Runner-Health Checklist](docs/dedicated-mac-runner-health-checklist.md), and the [Private Adapter Rollout Checklist](docs/private-adapter-rollout-checklist.md) for a repeatable public/private adoption path. Public proof records are indexed in [Proof Records](docs/proof-records/index.md).
 
 For approved preview-device work, start with [Adopting iOS Physical Device](docs/adopting-ios-physical-device.md). The first reusable rung is device-lab health plus readiness proof: prove the shared lab is alive, resolve the approved device, check lock/readiness and Automation Mode, and emit sanitized receipts without app install, launch, WDA/Appium, screenshots, or raw inventories. Physical-device adapters must pin `ci.appleAgentKitRef` to a reviewed AAK commit and use opaque sanitized approval references. Promote to physical smoke only after lab-health and readiness receipts are repeatable.
+
+Use `prove-ios-physical-adopter` before copying rendered workflows into a private iOS repo. In default mode it validates the adapter, renders workflows into scratch space, and asserts the lab-health gate without touching devices. With `--run-private`, it runs the private lab-health and selected physical command only after an opaque approval reference is provided.
 
 For manually requested remote Mac checks from a PR, see [Manual Remote PR Session](docs/manual-remote-pr-session.md). The public workflow only emits a validated pull-queue job request; private adapters decide which host accepts it, which commands run, whether an app launch is allowed, and whether a local Codex-assisted manual testing session is created.
 

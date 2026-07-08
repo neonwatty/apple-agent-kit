@@ -2513,6 +2513,45 @@ def check_cli() -> None:
     run(["python3", "scripts/aak.py", "validate-manual-remote-job", "templates/manual-remote-pr-session.job-request.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-manual-remote-receipt", "templates/manual-remote-pr-session.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "inspect", "--repo", ".", "--adapter", "templates/adapter.example.json", "--json"])
+    adopter_proof = run([
+        "python3",
+        "scripts/aak.py",
+        "prove-ios-physical-adopter",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--repo",
+        ".",
+        "--json",
+    ])
+    adopter_payload = json.loads(adopter_proof.stdout)
+    if adopter_payload.get("ok") is not True:
+        fail("iOS physical adopter proof must pass for the example adapter")
+    if adopter_payload.get("physical_device_actions") is not False:
+        fail("iOS physical adopter proof must be device-free unless --run-private is passed")
+    assertions = adopter_payload.get("workflowAssertions")
+    if not isinstance(assertions, dict) or not assertions or not all(assertions.values()):
+        fail("iOS physical adopter proof must assert the rendered lab-health gate")
+    if adopter_payload.get("renderedWorkflowCount", 0) < 1:
+        fail("iOS physical adopter proof must render workflows")
+    private_without_approval = subprocess.run(
+        [
+            "python3",
+            "scripts/aak.py",
+            "prove-ios-physical-adopter",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--repo",
+            ".",
+            "--run-private",
+            "--json",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if private_without_approval.returncode == 0:
+        fail("iOS physical adopter proof must require approval ref before private execution")
     run(["python3", "skills/codex-pr-closeout-review/scripts/codex-pr-review", "--self-test"])
     with tempfile.TemporaryDirectory(prefix="aak-release-render-") as output:
         completed = run(
