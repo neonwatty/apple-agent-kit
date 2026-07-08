@@ -17,6 +17,11 @@ on:
         default: readiness
         type: choice
         options: [readiness, smoke, interaction]
+      require_lab_health:
+        description: Run and require iOS device-lab health before the selected physical-device mode
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -62,6 +67,81 @@ jobs:
             --mode "$AAK_DISPATCH_MODE" \
             --json
 
+      - name: Validate iOS device-lab health adapter
+        if: ${{ inputs.require_lab_health }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py validate-ios-device-lab-health-adapter \
+            --adapter .apple-agent-kit.json \
+            --json
+
+      - name: Prepare iOS device-lab health command
+        id: lab-health
+        if: ${{ inputs.require_lab_health }}
+        env:
+          AAK_DISPATCH_APPROVAL_REF: ${{ github.event.inputs.approval_ref }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py prepare-ios-device-lab-health \
+            --adapter .apple-agent-kit.json \
+            --script .aak/ios-device-lab-health-command.sh \
+            --github-output "$GITHUB_OUTPUT" \
+            --approval ios-device-lab-health \
+            --approval-ref "$AAK_DISPATCH_APPROVAL_REF"
+
+      - name: Reset iOS device-lab health receipt
+        if: ${{ inputs.require_lab_health && steps.lab-health.outputs.receipt_path != '' }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          from pathlib import Path
+
+          receipt = os.environ.get("AAK_LAB_HEALTH_RECEIPT_PATH", "")
+          if receipt:
+              Path(receipt).unlink(missing_ok=True)
+          PY
+        env:
+          AAK_LAB_HEALTH_RECEIPT_PATH: ${{ steps.lab-health.outputs.receipt_path }}
+
+      - name: Xcode readiness
+        run: python3 .aak/apple-agent-kit/scripts/aak.py check-xcode --json
+
+      - name: Run iOS device-lab health command
+        if: ${{ inputs.require_lab_health }}
+        # AAK_PRIVATE_ENV
+        run: bash .aak/ios-device-lab-health-command.sh
+
+      - name: Validate iOS device-lab health receipt
+        id: validate-lab-health-receipt
+        if: ${{ always() && inputs.require_lab_health && steps.lab-health.outputs.receipt_path != '' }}
+        env:
+          AAK_DISPATCH_APPROVAL_REF: ${{ github.event.inputs.approval_ref }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py validate-ios-device-lab-health-receipt \
+            "${{ steps.lab-health.outputs.receipt_path }}" \
+            --adapter .apple-agent-kit.json \
+            --approval-ref "$AAK_DISPATCH_APPROVAL_REF" \
+            --json
+
+      - name: Require iOS device-lab health success
+        if: ${{ inputs.require_lab_health && steps.validate-lab-health-receipt.outcome == 'success' }}
+        env:
+          AAK_LAB_HEALTH_RECEIPT_PATH: ${{ steps.lab-health.outputs.receipt_path }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          receipt_path = Path(os.environ["AAK_LAB_HEALTH_RECEIPT_PATH"])
+          receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+          if receipt.get("result") != "succeeded":
+              raise SystemExit("iOS device-lab health receipt result must be succeeded before physical-device command preparation")
+          PY
+
       - name: Prepare iOS physical-device command
         id: physical
         env:
@@ -91,9 +171,6 @@ jobs:
           PY
         env:
           AAK_PHYSICAL_RECEIPT_PATH: ${{ steps.physical.outputs.receipt_path }}
-
-      - name: Xcode readiness
-        run: python3 .aak/apple-agent-kit/scripts/aak.py check-xcode --json
 
       - name: Run iOS physical-device command
         # AAK_PRIVATE_ENV

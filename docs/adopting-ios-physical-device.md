@@ -52,6 +52,10 @@ The private adapter provides `physicalDevice.labHealthCommand`. That command wri
 
 Public lab-health receipts use sanitized aliases and booleans only. Do not upload screenshots, raw inventories, UDIDs, serial numbers, real device names, hostnames, local paths, process lists, WDA sessions, accessibility trees, private logs, account content, or app-specific smoke details.
 
+The rendered `ios-physical-device.yml` workflow has `require_lab_health` enabled by default. When enabled, the workflow validates the lab-health adapter, prepares and runs the private lab-health command with the same approval reference as the physical-device dispatch, validates the lab-health receipt, requires `result: "succeeded"`, and only then prepares the selected physical-device command. This makes the lab-health proof fresh to the same workflow dispatch instead of relying on a stale external receipt.
+
+Set `require_lab_health` to `false` only for an explicitly approved phased-adoption run where the private repo has not yet wired `physicalDevice.labHealthCommand`. Keep it enabled for promotion runs beyond local bring-up.
+
 Validate the lab-health adapter and receipt with:
 
 ```bash
@@ -130,11 +134,11 @@ The receipt must include the selected `mode`. Workflow validation passes both th
 2. Review `ios-physical-device.yml`.
 3. Copy it into `.github/workflows/ios-physical-device.yml`.
 4. Store the private adapter in `APPLE_AGENT_KIT_ADAPTER_JSON`.
-5. Dispatch the workflow manually, type `ios-physical-device`, choose `readiness`, and include a private approval reference.
+5. Dispatch the workflow manually, type `ios-physical-device`, choose `readiness`, keep `require_lab_health` enabled, and include a private approval reference.
 
-The workflow validates the adapter, prepares the physical-device command, checks Xcode readiness without device action, removes any pre-existing receipt at the configured path, runs only the private adapter command, validates the receipt and adapter-allowlisted artifact hashes even after a failed command, and uploads only verified evidence.
+The workflow validates the adapter, runs and validates the same-dispatch lab-health preflight when required, prepares the physical-device command only after lab health succeeds, checks Xcode readiness without product app action, removes pre-existing receipts at the configured paths, runs only private adapter commands, validates the physical-device receipt and adapter-allowlisted artifact hashes even after a failed physical command, and uploads only verified evidence.
 
-If the private command needs signing, provisioning, build flags, product service credentials, or other app-specific environment, declare them in `physicalDevice.privateEnv` before rendering workflows. AAK renders those values only on the `Run iOS physical-device command` step. This keeps downstream workflows re-renderable without hardcoding app-specific secret names or runner assumptions into Apple Agent Kit.
+If the private command needs signing, provisioning, build flags, product service credentials, or other app-specific environment, declare them in `physicalDevice.privateEnv` before rendering workflows. AAK renders those values only on private command steps, including `Run iOS device-lab health command` when lab health is required and `Run iOS physical-device command`. This keeps downstream workflows re-renderable without hardcoding app-specific secret names or runner assumptions into Apple Agent Kit.
 
 Example:
 

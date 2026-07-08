@@ -2572,17 +2572,40 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must validate the adapter contract before command preparation")
         if "validate-ios-physical-device-receipt" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must validate the receipt")
+        if "require_lab_health" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must expose lab-health preflight gating")
+        for required_text in (
+            "validate-ios-device-lab-health-adapter",
+            "prepare-ios-device-lab-health",
+            "validate-ios-device-lab-health-receipt",
+            "Require iOS device-lab health success",
+            "iOS device-lab health receipt result must be succeeded before physical-device command preparation",
+        ):
+            if required_text not in ios_physical_workflow_text:
+                fail(f"iOS physical-device workflow must contain lab-health preflight text: {required_text}")
         if "options: [readiness, smoke, interaction, visual, accessibility, wda, matrix]" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must expose executable matrix dispatch mode")
         if "ref: main" in ios_physical_workflow_text:
             fail("iOS physical-device workflow must not checkout mutable Apple Agent Kit main")
         if "ref: 0123456789abcdef0123456789abcdef01234567" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must render a pinned Apple Agent Kit ref")
-        reset_index = ios_physical_workflow_text.find("Reset iOS physical-device receipt")
+        reset_lab_index = ios_physical_workflow_text.find("Reset iOS device-lab health receipt")
         xcode_index = ios_physical_workflow_text.find("Xcode readiness")
-        if reset_index < 0 or xcode_index < 0 or reset_index > xcode_index:
-            fail("iOS physical-device workflow must reset stale receipts before failure-prone preflight steps")
+        run_lab_index = ios_physical_workflow_text.find("Run iOS device-lab health command")
+        validate_lab_index = ios_physical_workflow_text.find("Validate iOS device-lab health receipt")
+        require_lab_success_index = ios_physical_workflow_text.find("Require iOS device-lab health success")
+        if (
+            reset_lab_index < 0
+            or xcode_index < 0
+            or run_lab_index < 0
+            or validate_lab_index < 0
+            or require_lab_success_index < 0
+            or not (reset_lab_index < xcode_index < run_lab_index < validate_lab_index < require_lab_success_index)
+        ):
+            fail("iOS physical-device workflow must reset and validate lab-health before physical preparation")
         validate_physical_adapter_index = ios_physical_workflow_text.find("Validate iOS physical-device adapter")
+        validate_lab_adapter_index = ios_physical_workflow_text.find("Validate iOS device-lab health adapter")
+        prepare_lab_index = ios_physical_workflow_text.find("Prepare iOS device-lab health command")
         prepare_physical_index = ios_physical_workflow_text.find("Prepare iOS physical-device command")
         if (
             validate_physical_adapter_index < 0
@@ -2590,23 +2613,47 @@ def check_cli() -> None:
             or validate_physical_adapter_index > prepare_physical_index
         ):
             fail("iOS physical-device workflow must validate the adapter contract before preparing the command")
+        if (
+            validate_lab_adapter_index < 0
+            or prepare_lab_index < 0
+            or not (validate_physical_adapter_index < validate_lab_adapter_index < prepare_lab_index < prepare_physical_index)
+        ):
+            fail("iOS physical-device workflow must validate and prepare lab-health before physical command preparation")
+        if require_lab_success_index > prepare_physical_index:
+            fail("iOS physical-device workflow must require lab-health success before preparing the physical command")
         if "approval_ref" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must require a private approval reference")
-        if "--mode \"$AAK_DISPATCH_MODE\"" not in ios_physical_workflow_text:
-            fail("iOS physical-device workflow must bind receipt validation to dispatch mode")
         if "--approval-ref \"$AAK_DISPATCH_APPROVAL_REF\"" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must bind receipt validation to dispatch approval reference")
+        if ios_physical_workflow_text.count("--approval-ref \"$AAK_DISPATCH_APPROVAL_REF\"") < 3:
+            fail("iOS physical-device workflow must use the same approval reference for lab-health and physical-device steps")
+        if "--mode \"$AAK_DISPATCH_MODE\"" not in ios_physical_workflow_text:
+            fail("iOS physical-device workflow must bind receipt validation to dispatch mode")
         if "EXAMPLE_SIGNING_TEAM: ${{ secrets.EXAMPLE_SIGNING_TEAM }}" not in ios_physical_workflow_text:
-            fail("iOS physical-device workflow must render adapter-declared private env on the command step")
+            fail("iOS physical-device workflow must render adapter-declared private env on private command steps")
         run_physical_index = ios_physical_workflow_text.find("Run iOS physical-device command")
-        rendered_private_env_index = ios_physical_workflow_text.find("EXAMPLE_SIGNING_TEAM: ${{ secrets.EXAMPLE_SIGNING_TEAM }}")
         validate_receipt_index = ios_physical_workflow_text.find("Validate iOS physical-device receipt")
+        physical_reset_index = ios_physical_workflow_text.find("Reset iOS physical-device receipt")
+        if physical_reset_index < 0 or run_physical_index < 0 or not (prepare_physical_index < physical_reset_index < run_physical_index):
+            fail("iOS physical-device workflow must reset the physical receipt after physical command preparation and before running it")
+        private_env_needle = "EXAMPLE_SIGNING_TEAM: ${{ secrets.EXAMPLE_SIGNING_TEAM }}"
+        rendered_private_env_indexes = [
+            match.start()
+            for match in re.finditer(re.escape(private_env_needle), ios_physical_workflow_text)
+        ]
+        if len(rendered_private_env_indexes) != 2:
+            fail("iOS physical-device workflow must render private env on lab-health and physical command steps only")
+        lab_env_scoped = any(run_lab_index < index < validate_lab_index for index in rendered_private_env_indexes)
+        physical_env_scoped = any(run_physical_index < index < validate_receipt_index for index in rendered_private_env_indexes)
         if (
-            run_physical_index < 0
-            or rendered_private_env_index < run_physical_index
-            or (validate_receipt_index >= 0 and rendered_private_env_index > validate_receipt_index)
+            not lab_env_scoped
+            or not physical_env_scoped
+            or any(
+                not (run_lab_index < index < validate_lab_index or run_physical_index < index < validate_receipt_index)
+                for index in rendered_private_env_indexes
+            )
         ):
-            fail("iOS physical-device private env must be scoped to the command step")
+            fail("iOS physical-device private env must be scoped to lab-health and physical command steps")
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as readiness_only_adapter:
             modified = load_json("templates/adapter.example.json")
             modified["deviceTest"]["ios"]["ladder"] = [
