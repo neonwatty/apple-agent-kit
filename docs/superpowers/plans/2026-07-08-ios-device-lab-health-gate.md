@@ -1095,7 +1095,7 @@ Add a short receipt paragraph:
 The `ios-device-lab-health/v1` receipt records only sanitized lab state: approved device alias, Xcode availability, `devicectl` availability, approved alias resolution, lock state, Automation Mode readiness, optional WDA process cleanliness, command class, event names, and withheld evidence classes.
 ```
 
-- [ ] **Step 5: Dogfood privately with `foil-ios`**
+- [ ] **Step 5: Dogfood privately with an approved iOS app repo**
 
 Use a private adapter outside this repo. Run the new lab-health command against the preview iPhone and validate the private receipt locally:
 
