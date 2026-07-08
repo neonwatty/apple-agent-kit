@@ -45,8 +45,10 @@
     "accessibilityCommand": "make ios-device-accessibility",
     "wdaCommand": "make ios-device-wda",
     "matrixCommand": "make ios-device-matrix",
+    "labHealthCommand": "make ios-device-lab-health",
     "wdaOptIn": true,
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
+    "labHealthReceiptPath": "artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json",
     "allowedEvidence": ["result-bundles", "hashes", "sterile-screenshots", "accessibility-assertions", "wda-session-assertions", "matrix-coverage"],
     "privateEnv": {
       "EXAMPLE_SIGNING_TEAM": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",

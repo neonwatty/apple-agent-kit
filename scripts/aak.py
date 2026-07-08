@@ -172,6 +172,8 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "accessibilityCommand",
                 "wdaCommand",
                 "matrixCommand",
+                "labHealthCommand",
+                "labHealthReceiptPath",
                 "wdaOptIn",
                 "receiptPath",
                 "allowedEvidence",
@@ -189,6 +191,8 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "accessibilityCommand",
                 "wdaCommand",
                 "matrixCommand",
+                "labHealthCommand",
+                "labHealthReceiptPath",
                 "receiptPath",
             ):
                 value = physical_device.get(key)
@@ -2183,6 +2187,58 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
     )
 
 
+def build_ios_device_lab_health_plan(adapter: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    errors: list[str] = []
+    platforms = require_object(adapter, "platforms", errors, "adapter")
+    ios_config = platforms.get("ios") if isinstance(platforms.get("ios"), dict) else {}
+    if not ios_config:
+        errors.append("adapter.platforms.ios must be configured for device-lab health")
+        ios_config = {}
+
+    physical = require_object(adapter, "physicalDevice", errors, "adapter")
+    privacy = require_object(adapter, "privacy", errors, "adapter")
+
+    device_alias = physical.get("deviceAlias") or "preview-iphone"
+    if not isinstance(device_alias, str) or not device_alias:
+        errors.append("adapter.physicalDevice.deviceAlias must be a non-empty string when present")
+        device_alias = ""
+    elif not SAFE_ID_RE.fullmatch(device_alias):
+        errors.append("adapter.physicalDevice.deviceAlias must be a sanitized identifier")
+
+    require_string(ios_config, "physicalDeviceName", errors, "adapter.platforms.ios")
+    command = require_string(physical, "labHealthCommand", errors, "adapter.physicalDevice")
+
+    raw_ax = require_bool(privacy, "rawAccessibilityTrees", errors, "adapter.privacy")
+    redact = require_bool(privacy, "redactSecrets", errors, "adapter.privacy")
+    screenshots = require_string(privacy, "screenshots", errors, "adapter.privacy")
+    if raw_ax:
+        errors.append("adapter.privacy.rawAccessibilityTrees must be false")
+    if not redact:
+        errors.append("adapter.privacy.redactSecrets must be true")
+    if screenshots and screenshots not in {"none", "sterile-only"}:
+        errors.append("adapter.privacy.screenshots must be none or sterile-only")
+
+    receipt_path = physical.get("labHealthReceiptPath") or "artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json"
+    if not isinstance(receipt_path, str) or not receipt_path:
+        errors.append("adapter.physicalDevice.labHealthReceiptPath must be a non-empty string when present")
+        receipt_path = ""
+    elif receipt_path:
+        reject_unsafe_relative_path(receipt_path, "adapter.physicalDevice.labHealthReceiptPath", errors)
+
+    return (
+        {
+            "platform": "ios",
+            "command": command,
+            "commandField": "labHealthCommand",
+            "deviceAlias": device_alias,
+            "receiptPath": receipt_path,
+            "artifactPaths": [receipt_path] if receipt_path else [],
+            "physical_device_actions": True,
+        },
+        errors,
+    )
+
+
 def write_github_output(path: Path, plan: dict[str, Any]) -> None:
     artifact_paths = plan.get("artifactPaths") or []
     with path.open("a", encoding="utf-8") as handle:
@@ -2348,6 +2404,69 @@ def command_prepare_ios_physical_device(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_prepare_ios_device_lab_health(args: argparse.Namespace) -> int:
+    if args.approval != "ios-device-lab-health":
+        message = "approval must exactly equal ios-device-lab-health"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 1
+    if not args.approval_ref or not SAFE_ID_RE.fullmatch(args.approval_ref):
+        message = "--approval-ref must be a sanitized identifier"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 1
+
+    adapter_path = Path(args.adapter).expanduser().resolve()
+    adapter, errors = load_and_validate_adapter(adapter_path)
+    plan: dict[str, Any] = {}
+    if adapter is not None:
+        plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+        errors.extend(plan_errors)
+    if errors:
+        if args.json:
+            emit_json({"ok": False, "path": str(adapter_path), "errors": sanitize_adapter_file_errors(errors)})
+        else:
+            for error in sanitize_adapter_file_errors(errors):
+                eprint(f"error: {error}")
+        return 1
+
+    script_path = Path(args.script).expanduser().resolve()
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_lines = [
+        "#!/bin/bash",
+        "set -euo pipefail",
+        f"export AAK_LAB_HEALTH_DEVICE_ALIAS={shlex.quote(str(plan['deviceAlias']))}",
+        f"export AAK_LAB_HEALTH_RECEIPT_PATH={shlex.quote(str(plan['receiptPath']))}",
+        f"export AAK_LAB_HEALTH_APPROVAL_REF={shlex.quote(args.approval_ref)}",
+        str(plan["command"]),
+        "",
+    ]
+    script_path.write_text("\n".join(script_lines), encoding="utf-8")
+    script_path.chmod(0o700)
+    if args.github_output:
+        write_physical_github_output(Path(args.github_output).expanduser().resolve(), plan)
+
+    if args.json:
+        emit_json({
+            "ok": True,
+            "path": str(adapter_path),
+            "plan": {
+                "artifactCount": len(plan.get("artifactPaths") or []),
+                "commandField": plan.get("commandField"),
+                "deviceAlias": plan.get("deviceAlias"),
+                "physical_device_actions": True,
+                "receiptPathConfigured": bool(plan.get("receiptPath")),
+            },
+        })
+    else:
+        print(f"prepared iOS device-lab health command: {script_path}")
+    return 0
+
+
 def command_validate_ios_physical_device_adapter(args: argparse.Namespace) -> int:
     message = (
         "iOS physical-device adapter contract failed; refresh the private adapter secret "
@@ -2381,6 +2500,42 @@ def command_validate_ios_physical_device_adapter(args: argparse.Namespace) -> in
         })
     else:
         print(f"valid iOS physical-device adapter: {plan.get('deviceAlias')}")
+    return 0
+
+
+def command_validate_ios_device_lab_health_adapter(args: argparse.Namespace) -> int:
+    message = (
+        "iOS device-lab health adapter contract failed; refresh the private adapter secret "
+        "or checked-in adapter before dispatching this lane"
+    )
+    adapter_path = Path(args.adapter).expanduser().resolve()
+    adapter, errors = load_and_validate_adapter(adapter_path)
+    errors = sanitize_adapter_file_errors(errors)
+    plan: dict[str, Any] = {}
+    if adapter is not None:
+        plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+        errors.extend(plan_errors)
+
+    if errors:
+        eprint(message)
+        if args.json:
+            emit_json({"ok": False, "message": message, "errors": sanitize_adapter_file_errors(errors)})
+        else:
+            for error in sanitize_adapter_file_errors(errors):
+                eprint(f"error: {error}")
+        return 1
+
+    payload = {
+        "ok": True,
+        "deviceAlias": plan.get("deviceAlias"),
+        "commandField": plan.get("commandField"),
+        "receiptPathConfigured": bool(plan.get("receiptPath")),
+        "artifactCount": len(plan.get("artifactPaths") or []),
+    }
+    if args.json:
+        emit_json(payload)
+    else:
+        print(f"valid iOS device-lab health adapter: {plan.get('deviceAlias')}")
     return 0
 
 
@@ -3326,6 +3481,26 @@ def build_parser() -> argparse.ArgumentParser:
     physical_prepare_parser.add_argument("--mode", choices=list(IOS_PHYSICAL_DEVICE_MODES), default="readiness", help="Physical-device command mode to prepare.")
     physical_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     physical_prepare_parser.set_defaults(func=command_prepare_ios_physical_device)
+
+    lab_validate_parser = subparsers.add_parser(
+        "validate-ios-device-lab-health-adapter",
+        help="Validate that an adapter can dispatch the iOS device-lab health lane.",
+    )
+    lab_validate_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
+    lab_validate_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    lab_validate_parser.set_defaults(func=command_validate_ios_device_lab_health_adapter)
+
+    lab_prepare_parser = subparsers.add_parser(
+        "prepare-ios-device-lab-health",
+        help="Prepare a private iOS device-lab health command from an adapter.",
+    )
+    lab_prepare_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
+    lab_prepare_parser.add_argument("--script", required=True, help="Output script path.")
+    lab_prepare_parser.add_argument("--approval", required=True, help="Must equal ios-device-lab-health.")
+    lab_prepare_parser.add_argument("--approval-ref", required=True, help="Sanitized private approval reference.")
+    lab_prepare_parser.add_argument("--github-output", help="Optional GitHub output file.")
+    lab_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    lab_prepare_parser.set_defaults(func=command_prepare_ios_device_lab_health)
 
     render_parser = subparsers.add_parser("render-workflows", help="Render workflow templates from an adapter.")
     render_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")

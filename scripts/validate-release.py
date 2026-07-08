@@ -41,6 +41,7 @@ REQUIRED_FILES = [
     "skills/macos-fixture-ui-smoke/SKILL.md",
     "schemas/fixture-ui-smoke.receipt.schema.json",
     "schemas/ios-physical-device.receipt.schema.json",
+    "schemas/ios-device-lab-health.receipt.schema.json",
     "schemas/manual-remote-pr-session.job-request.schema.json",
     "schemas/manual-remote-pr-session.receipt.schema.json",
     "templates/adapter.example.json",
@@ -54,10 +55,12 @@ REQUIRED_FILES = [
     "templates/ios-physical-device-accessibility.receipt.example.json",
     "templates/ios-physical-device-wda.receipt.example.json",
     "templates/ios-physical-device-matrix.receipt.example.json",
+    "templates/ios-device-lab-health.receipt.example.json",
     "templates/xcresult-summary.example.json",
     "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
     "templates/github-actions/ios-physical-device.yml",
+    "templates/github-actions/ios-device-lab-health.yml",
     "templates/github-actions/macos-fixture-ui-smoke.yml",
     "templates/github-actions/manual-remote-pr-session.yml",
     "templates/manual-remote-pr-session.job-request.example.json",
@@ -624,6 +627,50 @@ def check_cli() -> None:
         )
     if missing_matrix.returncode == 0:
         fail("physical-device matrix mode must require adapter.physicalDevice.matrixCommand")
+    with tempfile.TemporaryDirectory(prefix="aak-lab-health-prepare-") as lab_output:
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-device-lab-health",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(Path(lab_output) / "ios-device-lab-health.sh"),
+            "--approval",
+            "ios-device-lab-health",
+            "--approval-ref",
+            "example-approval-001",
+            "--json",
+        ])
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-device-lab-health-adapter",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--json",
+    ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_lab_command_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("labHealthCommand", None)
+        json.dump(modified, missing_lab_command_adapter)
+        missing_lab_command_adapter.flush()
+        missing_lab_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-adapter",
+                "--adapter",
+                missing_lab_command_adapter.name,
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_lab_command.returncode == 0:
+        fail("iOS device-lab health adapter validation must require physicalDevice.labHealthCommand")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_metadata_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["deviceTest"]["ios"].pop("matrix", None)
