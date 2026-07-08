@@ -1,0 +1,114 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-07T00:00:00Z",
+  "completedAt": "2026-07-07T00:04:00Z",
+  "result": "succeeded",
+  "mode": "wda",
+  "deviceTest": {
+    "rung": "wda",
+    "status": "executable",
+    "backend": "physicalDevice"
+  },
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": true,
+    "launchAttempted": true,
+    "wdaAttempted": true
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-wda-preflight",
+      "class": "ios-physical-readiness",
+      "summary": "Checked approved preview-device readiness before WDA proof",
+      "durationSeconds": 4,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-wda-install-launch",
+      "class": "ios-physical-smoke",
+      "summary": "Installed and launched approved preview app before WDA proof",
+      "durationSeconds": 24,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-wda-session",
+      "class": "ios-physical-wda",
+      "summary": "Attested an explicitly approved WDA session with raw session evidence withheld",
+      "durationSeconds": 18,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked",
+      "automation-mode-ready",
+      "approved-app-installed",
+      "approved-app-launched",
+      "approved-wda-session-attested"
+    ],
+    "observedEventCount": 8,
+    "artifacts": [],
+    "withheld": [
+      {
+        "label": "raw-wda-session",
+        "reason": "raw WDA/Appium session evidence can include private app, account, element, device, network, and local path details"
+      },
+      {
+        "label": "raw-accessibility-trees",
+        "reason": "raw accessibility trees can include private app and account content"
+      },
+      {
+        "label": "raw-preflight-log",
+        "reason": "raw preflight output can include device names, host paths, signing identities, and private identifiers"
+      },
+      {
+        "label": "raw-install-launch-log",
+        "reason": "raw install and launch output can include app paths, device metadata, and private identifiers"
+      },
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private identifiers"
+      },
+      {
+        "label": "screenshots",
+        "reason": "physical-device WDA proof does not require screenshot upload"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "The approved preview app was installed and launched only when the WDA command succeeded.",
+      "The WDA/Appium session was explicitly approved and attested with sanitized assertions.",
+      "No screenshot or raw accessibility tree was captured or uploaded.",
+      "Raw WDA/Appium session evidence, device inventory, preflight logs, and install-launch logs were withheld."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked approved device readiness, lock state, Automation Mode readiness, install and launch success, explicit WDA opt-in, sanitized WDA session assertions, no screenshots, no raw accessibility tree publication, adapter target match, expected WDA events, and command exit codes."
+}

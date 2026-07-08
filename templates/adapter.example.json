@@ -41,8 +41,13 @@
     "readinessCommand": "make ios-device-readiness",
     "smokeCommand": "make ios-device-smoke",
     "interactionCommand": "make ios-device-interaction",
+    "visualCommand": "make ios-device-visual",
+    "accessibilityCommand": "make ios-device-accessibility",
+    "wdaCommand": "make ios-device-wda",
+    "matrixCommand": "make ios-device-matrix",
+    "wdaOptIn": true,
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
-    "allowedEvidence": ["result-bundles", "hashes"],
+    "allowedEvidence": ["result-bundles", "hashes", "sterile-screenshots", "accessibility-assertions", "wda-session-assertions", "matrix-coverage"],
     "privateEnv": {
       "EXAMPLE_SIGNING_TEAM": "${{ secrets.EXAMPLE_SIGNING_TEAM }}",
       "EXAMPLE_XCODEBUILD_EXTRA_ARGS": "-allowProvisioningUpdates"
@@ -50,8 +55,70 @@
     "allowedArtifactGlobs": [
       "artifacts/ios-physical-device/ios-physical-device.receipt.json",
       "artifacts/ios-physical-device/*.log",
-      "artifacts/ios-physical-device/*.xcresult"
+      "artifacts/ios-physical-device/*.xcresult",
+      "artifacts/ios-physical-device/*.png"
     ]
+  },
+  "deviceTest": {
+    "ios": {
+      "ladder": [
+        {
+          "id": "readiness",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "readiness",
+          "policy": "Resolve the approved physical device and readiness state without install, launch, WDA/Appium, screenshots, or raw accessibility capture."
+        },
+        {
+          "id": "smoke",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "smoke",
+          "policy": "Install and launch the approved preview app with sanitized receipts and no WDA/Appium, screenshots, raw accessibility trees, raw inventories, or raw logs."
+        },
+        {
+          "id": "interaction",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "interaction",
+          "policy": "Prove one approved app-side interaction marker after install and launch while withholding raw XCTest, accessibility, device, and account evidence."
+        },
+        {
+          "id": "visual",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "visual",
+          "policy": "Attest one approved sterile visual state after install and launch with screenshot privacy set to sterile-only, no WDA/Appium, no raw accessibility trees, and no uploaded raw personal content."
+        },
+        {
+          "id": "accessibility",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "accessibility",
+          "policy": "Check approved sanitized accessibility assertions after install and launch with no raw accessibility tree publication, no WDA/Appium, and no screenshots."
+        },
+        {
+          "id": "wda",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "wda",
+          "policy": "Run an explicitly approved WDA/Appium session only when wdaOptIn is true, with sanitized session assertions and withheld raw WDA/Appium evidence."
+        },
+        {
+          "id": "matrix",
+          "status": "executable",
+          "backend": "physicalDevice",
+          "mode": "matrix",
+          "policy": "Cover approved device and OS aliases using sanitized matrix coverage assertions while withholding raw inventories and real identifiers."
+        }
+      ],
+      "matrix": {
+        "deviceAliases": ["preview-primary", "preview-secondary"],
+        "osVersionAliases": ["ios-current", "ios-previous"],
+        "minimumDeviceCount": 2,
+        "minimumOSVersionCount": 2
+      }
+    }
   },
   "manualRemotePrSession": {
     "enabled": false,

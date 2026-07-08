@@ -49,13 +49,39 @@ The recommended file name is `.apple-agent-kit.json` for machine-readable use. Y
     "deviceAlias": "preview-iphone",
     "readinessCommand": "make ios-device-readiness",
     "smokeCommand": "make ios-device-smoke",
+    "interactionCommand": "make ios-device-interaction",
+    "visualCommand": "make ios-device-visual",
+    "accessibilityCommand": "make ios-device-accessibility",
+    "wdaCommand": "make ios-device-wda",
+    "matrixCommand": "make ios-device-matrix",
+    "wdaOptIn": true,
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
-    "allowedEvidence": ["result-bundles", "hashes"],
+    "allowedEvidence": ["result-bundles", "hashes", "sterile-screenshots", "accessibility-assertions", "wda-session-assertions", "matrix-coverage"],
     "allowedArtifactGlobs": [
       "artifacts/ios-physical-device/ios-physical-device.receipt.json",
       "artifacts/ios-physical-device/*.log",
-      "artifacts/ios-physical-device/*.xcresult"
+      "artifacts/ios-physical-device/*.xcresult",
+      "artifacts/ios-physical-device/*.png"
     ]
+  },
+  "deviceTest": {
+    "ios": {
+      "ladder": [
+        { "id": "readiness", "status": "executable", "backend": "physicalDevice", "mode": "readiness", "policy": "approved device readiness only" },
+        { "id": "smoke", "status": "executable", "backend": "physicalDevice", "mode": "smoke", "policy": "approved install and launch without WDA or screenshots" },
+        { "id": "interaction", "status": "executable", "backend": "physicalDevice", "mode": "interaction", "policy": "one approved app-side interaction marker" },
+        { "id": "visual", "status": "executable", "backend": "physicalDevice", "mode": "visual", "policy": "approved sterile visual attestation without raw screenshot upload" },
+        { "id": "accessibility", "status": "executable", "backend": "physicalDevice", "mode": "accessibility", "policy": "approved sanitized accessibility assertions without raw trees" },
+        { "id": "wda", "status": "executable", "backend": "physicalDevice", "mode": "wda", "policy": "explicit WDA/Appium opt-in with withheld raw session evidence" },
+        { "id": "matrix", "status": "executable", "backend": "physicalDevice", "mode": "matrix", "policy": "alias-only device and OS matrix coverage with raw inventories withheld" }
+      ],
+      "matrix": {
+        "deviceAliases": ["preview-primary", "preview-secondary"],
+        "osVersionAliases": ["ios-current", "ios-previous"],
+        "minimumDeviceCount": 2,
+        "minimumOSVersionCount": 2
+      }
+    }
   },
   "privacy": {
     "screenshots": "sterile-only",
@@ -129,8 +155,13 @@ The optional `physicalDevice` object describes manual, explicit-approval work ag
 - `physicalDevice.readinessCommand` is the private command that proves Xcode, `devicectl`, approved-device resolution, lock/readiness state, and Automation Mode without installing or launching the app.
 - `physicalDevice.smokeCommand` is the private command for the next rung after readiness, such as approved install, launch, XCTest, or UI smoke. Keep it absent or unused until readiness receipts are repeatable.
 - `physicalDevice.interactionCommand` is the private command for the next rung after install/launch smoke. It may prove a small approved interaction marker, such as a foreground process observation, private health event, or private log marker, but public receipts must still omit WDA/Appium sessions, screenshots, raw accessibility trees, raw device inventories, raw logs, device identifiers, account content, and local paths.
+- `physicalDevice.visualCommand` is the private command for the next rung after interaction. It may prove one approved sterile visual state only when `privacy.screenshots` is `sterile-only` and `physicalDevice.allowedEvidence` includes `sterile-screenshots`; public receipts must still omit personal screenshots, WDA/Appium sessions, raw accessibility trees, raw device inventories, raw logs, device identifiers, account content, and local paths.
+- `physicalDevice.accessibilityCommand` is the private command for the next rung after visual policy. It may prove approved sanitized accessibility assertions only when `privacy.rawAccessibilityTrees` is `false` and `physicalDevice.allowedEvidence` includes `accessibility-assertions`; public receipts must still omit raw accessibility trees, WDA/Appium sessions, screenshots, raw device inventories, raw logs, device identifiers, account content, and local paths.
+- `physicalDevice.wdaCommand` is the private command for the WDA/Appium rung. It is accepted only when `physicalDevice.wdaOptIn` is `true` and `physicalDevice.allowedEvidence` includes `wda-session-assertions`; public receipts must withhold raw WDA/Appium session evidence, screenshots, raw accessibility trees, raw device inventories, raw logs, device identifiers, account content, and local paths.
+- `physicalDevice.matrixCommand` is the private command for the matrix rung. It is accepted only when `physicalDevice.allowedEvidence` includes `matrix-coverage` and `deviceTest.ios.matrix` declares sanitized device and OS aliases; public receipts must withhold raw device inventories, real device names, OS build strings, UDIDs, serial numbers, screenshots, raw accessibility trees, WDA/Appium session evidence, account content, and local paths.
+- `physicalDevice.wdaOptIn` must be `true` before `mode=wda` can validate. Leave it absent or `false` until the private app is ready for explicit WDA/Appium proof.
 - `physicalDevice.receiptPath` is the relative path where the private command writes the validated physical-device receipt.
-- `physicalDevice.allowedEvidence` lists evidence classes allowed by policy, such as `result-bundles`, `hashes`, or `sterile-screenshots`.
+- `physicalDevice.allowedEvidence` lists evidence classes allowed by policy, such as `result-bundles`, `hashes`, `sterile-screenshots`, `accessibility-assertions`, `wda-session-assertions`, or `matrix-coverage`.
 - `physicalDevice.allowedArtifactGlobs` is the relative allowlist uploaded by the manual physical-device workflow.
 - `physicalDevice.privateEnv` is an optional map of sanitized environment variable names to private workflow values. Rendered physical-device workflows attach these values only to the `Run iOS physical-device command` step, so app-specific signing, provisioning, build flags, and product service values can stay in the private adapter instead of being hand-edited into generated workflows.
 
@@ -178,7 +209,16 @@ python3 scripts/aak.py validate-ios-physical-device-adapter \
   --json
 ```
 
-This check is separate from `validate-adapter` because the generic adapter structure can be valid while private physical-device fields are missing or incomplete for readiness or smoke.
+Run the same guard with `--mode matrix` before promoting to alias-only matrix coverage:
+
+```bash
+python3 scripts/aak.py validate-ios-physical-device-adapter \
+  --adapter .apple-agent-kit.json \
+  --mode matrix \
+  --json
+```
+
+This check is separate from `validate-adapter` because the generic adapter structure can be valid while private physical-device fields are missing or incomplete for a selected rung.
 
 Use:
 
@@ -201,6 +241,29 @@ python3 scripts/aak.py validate-ios-physical-device-receipt \
 Use `templates/ios-physical-device.receipt.example.json` when recording readiness proof. Keep filled receipts private if they include product-specific bundle identifiers, artifact paths, or evidence summaries.
 
 Approval references must be opaque sanitized identifiers, not URLs, ticket titles, account names, or prose.
+
+## Device Test Ladder Fields
+
+The optional `deviceTest` object gives adopters a public vocabulary for an iOS device-test ladder without making every rung executable. It is a capability declaration, not a second command surface.
+
+For iOS, `deviceTest.ios.ladder` is a list of rung objects:
+
+- `id`: one of `readiness`, `smoke`, `interaction`, `visual`, `accessibility`, `wda`, or `matrix`
+- `status`: `executable`, `planned`, or `blocked`
+- `backend`: `physicalDevice` for executable rungs today; `future` for planned policy boundaries
+- `mode`: required for executable rungs and must match the rung id
+- `policy`: a short sterile policy summary
+
+All current public-kit rungs, `readiness`, `smoke`, `interaction`, `visual`, `accessibility`, `wda`, and `matrix`, can be executable when their rung-specific adapter fields and privacy policies are present. They map to the existing `ios-physical-device` workflow modes and use `physicalDevice.readinessCommand`, `physicalDevice.smokeCommand`, `physicalDevice.interactionCommand`, `physicalDevice.visualCommand`, `physicalDevice.accessibilityCommand`, `physicalDevice.wdaCommand`, and `physicalDevice.matrixCommand`. The rendered workflow exposes only executable current rungs as dispatch choices.
+
+For matrix coverage, `deviceTest.ios.matrix` is required when the matrix rung is executable:
+
+- `deviceAliases`: sanitized approved aliases only, not device names, UDIDs, serial numbers, hostnames, or inventory strings
+- `osVersionAliases`: sanitized approved aliases only, not raw OS build strings
+- `minimumDeviceCount`: positive integer that must not exceed the alias count
+- `minimumOSVersionCount`: positive integer that must not exceed the alias count
+
+`validate-adapter` rejects executable matrix rungs without `physicalDevice.matrixCommand`, `matrix-coverage`, and alias-only `deviceTest.ios.matrix` metadata. This keeps teams from accidentally treating real device inventories as public proof.
 
 ## Manual Remote PR Session Fields
 

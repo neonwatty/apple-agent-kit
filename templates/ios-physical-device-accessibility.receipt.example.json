@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "ios-physical-device/v1",
+  "kind": "ios-physical-device.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-07T00:00:00Z",
+  "completedAt": "2026-07-07T00:03:00Z",
+  "result": "succeeded",
+  "mode": "accessibility",
+  "deviceTest": {
+    "rung": "accessibility",
+    "status": "executable",
+    "backend": "physicalDevice"
+  },
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "bundleIdentifier": "com.example.app.preview",
+    "physicalDeviceActions": true,
+    "installAttempted": true,
+    "launchAttempted": true,
+    "wdaAttempted": false
+  },
+  "preflight": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true
+  },
+  "commands": [
+    {
+      "id": "physical-accessibility-preflight",
+      "class": "ios-physical-readiness",
+      "summary": "Checked approved preview-device readiness before accessibility proof",
+      "durationSeconds": 4,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-accessibility-install-launch",
+      "class": "ios-physical-smoke",
+      "summary": "Installed and launched approved preview app before accessibility proof",
+      "durationSeconds": 24,
+      "exitCode": 0,
+      "result": "succeeded"
+    },
+    {
+      "id": "physical-accessibility-assertions",
+      "class": "ios-physical-accessibility",
+      "summary": "Checked approved sanitized accessibility assertions without publishing raw trees",
+      "durationSeconds": 8,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked",
+      "automation-mode-ready",
+      "approved-app-installed",
+      "approved-app-launched",
+      "approved-accessibility-assertions-checked"
+    ],
+    "observedEventCount": 8,
+    "artifacts": [],
+    "withheld": [
+      {
+        "label": "raw-accessibility-trees",
+        "reason": "raw accessibility trees can include private app and account content"
+      },
+      {
+        "label": "raw-preflight-log",
+        "reason": "raw preflight output can include device names, host paths, signing identities, and private identifiers"
+      },
+      {
+        "label": "raw-install-launch-log",
+        "reason": "raw install and launch output can include app paths, device metadata, and private identifiers"
+      },
+      {
+        "label": "raw-accessibility-log",
+        "reason": "raw accessibility output can include private labels, account content, device metadata, and local paths"
+      },
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private identifiers"
+      },
+      {
+        "label": "screenshots",
+        "reason": "physical-device accessibility proof does not require screenshots"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "The approved preview app was installed and launched only when the accessibility command succeeded.",
+      "Approved sanitized accessibility assertions passed.",
+      "No WDA or Appium session was attempted.",
+      "No screenshot or raw accessibility tree was captured or uploaded.",
+      "Raw device inventory, preflight logs, install-launch logs, and accessibility logs were withheld."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked approved device readiness, lock state, Automation Mode readiness, install and launch success, sanitized accessibility assertions, no WDA, no screenshots, no raw accessibility tree publication, adapter target match, expected accessibility events, and command exit codes."
+}
