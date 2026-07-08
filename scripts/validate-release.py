@@ -387,6 +387,7 @@ def check_cli() -> None:
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/fixture-ui-smoke.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/ios-simulator-fixture-ui-smoke.receipt.example.json", "--json"])
     physical_receipt_schema = load_json("schemas/ios-physical-device.receipt.schema.json")
+    lab_health_schema = load_json("schemas/ios-device-lab-health.receipt.schema.json")
     with tempfile.TemporaryDirectory(prefix="aak-physical-prepare-") as physical_output:
         run([
             "python3",
@@ -671,6 +672,47 @@ def check_cli() -> None:
         )
     if missing_lab_command.returncode == 0:
         fail("iOS device-lab health adapter validation must require physicalDevice.labHealthCommand")
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-device-lab-health-receipt",
+        "templates/ios-device-lab-health.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--approval-ref",
+        "example-approval-001",
+        "--json",
+    ])
+    lab_health_receipt = load_json("templates/ios-device-lab-health.receipt.example.json")
+    if lab_health_receipt.get("schemaVersion") != "ios-device-lab-health/v1":
+        fail("iOS device-lab health receipt example must use schemaVersion ios-device-lab-health/v1")
+    lab_health_properties = lab_health_schema.get("properties")
+    if not isinstance(lab_health_properties, dict) or "lab" not in lab_health_properties:
+        fail("iOS device-lab health receipt schema must define lab properties")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as locked_lab_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["lab"]["deviceLocked"] = True
+        json.dump(modified, locked_lab_receipt)
+        locked_lab_receipt.flush()
+        locked_lab = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                locked_lab_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if locked_lab.returncode == 0:
+        fail("iOS device-lab health receipt validation must reject a locked device on succeeded receipts")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_metadata_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["deviceTest"]["ios"].pop("matrix", None)

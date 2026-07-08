@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "ios-device-lab-health/v1",
+  "kind": "ios-device-lab-health.receipt",
+  "adapter": {
+    "name": "example-preview",
+    "platform": "ios"
+  },
+  "startedAt": "2026-07-08T00:00:00Z",
+  "completedAt": "2026-07-08T00:01:00Z",
+  "result": "succeeded",
+  "approval": {
+    "mode": "explicit-private-approval",
+    "approvalRef": "example-approval-001"
+  },
+  "target": {
+    "deviceAlias": "preview-iphone",
+    "physicalDeviceActions": true,
+    "appInstalled": false,
+    "appLaunched": false,
+    "wdaCleanupAttempted": true
+  },
+  "lab": {
+    "xcodeAvailable": true,
+    "devicectlAvailable": true,
+    "deviceResolved": true,
+    "deviceLocked": false,
+    "automationModeReady": true,
+    "wdaProcessClean": true
+  },
+  "commands": [
+    {
+      "id": "lab-health-preflight",
+      "class": "ios-device-lab-health",
+      "summary": "Verified approved device-lab health without app install, app launch, screenshots, raw logs, or raw inventory",
+      "durationSeconds": 18,
+      "exitCode": 0,
+      "result": "succeeded"
+    }
+  ],
+  "evidence": {
+    "expectedEvents": [
+      "xcode-available",
+      "devicectl-available",
+      "approved-device-resolved",
+      "device-unlocked",
+      "automation-mode-ready"
+    ],
+    "observedEventCount": 5,
+    "artifacts": [
+      {
+        "label": "sanitized-lab-health-summary",
+        "path": "artifacts/ios-device-lab-health/lab-health-summary.json",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "sizeBytes": 384
+      }
+    ],
+    "withheld": [
+      {
+        "label": "raw-device-inventory",
+        "reason": "device inventories can include private device identifiers"
+      },
+      {
+        "label": "raw-preflight-log",
+        "reason": "raw preflight logs can include host, path, account, and device details"
+      },
+      {
+        "label": "screenshots",
+        "reason": "device-lab health proof does not require screenshots"
+      }
+    ]
+  },
+  "privacy": {
+    "screenshots": "none",
+    "rawAccessibilityTrees": false,
+    "redactSecrets": true,
+    "assertions": [
+      "No UDID, serial number, device name, hostname, local path, or account value was published.",
+      "No app install, app launch, screenshot, WDA session transcript, raw inventory, or raw preflight log was published."
+    ]
+  },
+  "strongestAttemptedDisproof": "Checked explicit approval, Xcode availability, devicectl availability, approved device alias resolution, lock status, Automation Mode readiness, and WDA cleanup state without publishing raw device or host evidence."
+}

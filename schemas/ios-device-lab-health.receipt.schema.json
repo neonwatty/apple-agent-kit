@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/apple-agent-kit/ios-device-lab-health.receipt.schema.json",
+  "title": "Apple Agent Kit iOS Device Lab Health Receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "adapter",
+    "startedAt",
+    "completedAt",
+    "result",
+    "approval",
+    "target",
+    "lab",
+    "commands",
+    "evidence",
+    "privacy",
+    "strongestAttemptedDisproof"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "ios-device-lab-health/v1" },
+    "kind": { "const": "ios-device-lab-health.receipt" },
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "platform"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "platform": { "const": "ios" }
+      }
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "completedAt": { "type": "string", "format": "date-time" },
+    "result": { "enum": ["succeeded", "failed", "canceled", "skipped", "timed-out"] },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "approvalRef"],
+      "properties": {
+        "mode": { "const": "explicit-private-approval" },
+        "approvalRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deviceAlias", "physicalDeviceActions"],
+      "properties": {
+        "deviceAlias": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "physicalDeviceActions": { "const": true },
+        "appInstalled": { "const": false },
+        "appLaunched": { "const": false },
+        "wdaCleanupAttempted": { "type": "boolean" }
+      }
+    },
+    "lab": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "xcodeAvailable",
+        "devicectlAvailable",
+        "deviceResolved",
+        "deviceLocked",
+        "automationModeReady"
+      ],
+      "properties": {
+        "xcodeAvailable": { "type": "boolean" },
+        "devicectlAvailable": { "type": "boolean" },
+        "deviceResolved": { "type": "boolean" },
+        "deviceLocked": { "type": "boolean" },
+        "automationModeReady": { "type": "boolean" },
+        "wdaProcessClean": { "type": "boolean" }
+      }
+    },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/command" }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expectedEvents", "observedEventCount", "artifacts", "withheld"],
+      "properties": {
+        "expectedEvents": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "observedEventCount": { "type": "integer", "minimum": 0 },
+        "artifacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/artifact" }
+        },
+        "withheld": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/withheld" },
+          "allOf": [
+            {
+              "contains": {
+                "type": "object",
+                "required": ["label"],
+                "properties": { "label": { "const": "raw-device-inventory" } }
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "required": ["label"],
+                "properties": { "label": { "const": "raw-preflight-log" } }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["screenshots", "rawAccessibilityTrees", "redactSecrets", "assertions"],
+      "properties": {
+        "screenshots": { "const": "none" },
+        "rawAccessibilityTrees": { "const": false },
+        "redactSecrets": { "const": true },
+        "assertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "strongestAttemptedDisproof": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "result": { "const": "succeeded" } },
+        "required": ["result"]
+      },
+      "then": {
+        "properties": {
+          "lab": {
+            "type": "object",
+            "required": [
+              "xcodeAvailable",
+              "devicectlAvailable",
+              "deviceResolved",
+              "deviceLocked",
+              "automationModeReady"
+            ],
+            "properties": {
+              "xcodeAvailable": { "const": true },
+              "devicectlAvailable": { "const": true },
+              "deviceResolved": { "const": true },
+              "deviceLocked": { "const": false },
+              "automationModeReady": { "const": true }
+            }
+          },
+          "commands": {
+            "type": "array",
+            "contains": {
+              "type": "object",
+              "required": ["class"],
+              "properties": {
+                "class": { "const": "ios-device-lab-health" }
+              }
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "required": ["expectedEvents"],
+            "properties": {
+              "expectedEvents": {
+                "type": "array",
+                "allOf": [
+                  { "contains": { "const": "xcode-available" } },
+                  { "contains": { "const": "devicectl-available" } },
+                  { "contains": { "const": "approved-device-resolved" } },
+                  { "contains": { "const": "device-unlocked" } },
+                  { "contains": { "const": "automation-mode-ready" } }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "class", "summary", "durationSeconds", "exitCode", "result"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "class": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+        },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "exitCode": { "type": "integer" },
+        "result": { "enum": ["succeeded", "failed", "canceled", "skipped", "timed-out"] }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "path", "sha256", "sizeBytes"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "sizeBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "withheld": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "reason"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
