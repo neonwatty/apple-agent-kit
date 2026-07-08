@@ -14,5 +14,6 @@ These public records support the v0 release-readiness story without exposing pri
 - [iOS Physical-Device WDA Proof - 2026-07-07](ios-physical-wda-private-preview-2026-07-07.md)
 - [iOS Physical-Device Matrix Proof - 2026-07-07](ios-physical-matrix-private-preview-2026-07-07.md)
 - [iOS Device-Lab Health Private Preview - 2026-07-08](ios-device-lab-health-private-preview-2026-07-08.md)
+- [iOS Lab-Health Preflight Private Preview - 2026-07-08](ios-lab-health-preflight-private-preview-2026-07-08.md)
 
 Each proof record should stay sanitized: no secret values, private adapter JSON, signing teams, hostnames, usernames, raw accessibility trees, personal screenshots, or private device identifiers.

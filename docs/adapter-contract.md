@@ -165,7 +165,7 @@ The optional `physicalDevice` object describes manual, explicit-approval work ag
 - `physicalDevice.receiptPath` is the relative path where the private command writes the validated physical-device receipt.
 - `physicalDevice.allowedEvidence` lists evidence classes allowed by policy, such as `result-bundles`, `hashes`, `sterile-screenshots`, `accessibility-assertions`, `wda-session-assertions`, or `matrix-coverage`.
 - `physicalDevice.allowedArtifactGlobs` is the relative allowlist uploaded by the manual physical-device workflow.
-- `physicalDevice.privateEnv` is an optional map of sanitized environment variable names to private workflow values. Rendered physical-device workflows attach these values only to the `Run iOS physical-device command` step, so app-specific signing, provisioning, build flags, and product service values can stay in the private adapter instead of being hand-edited into generated workflows.
+- `physicalDevice.privateEnv` is an optional map of sanitized environment variable names to private workflow values. Rendered physical-device workflows attach these values only to private command steps, such as `Run iOS device-lab health command` and `Run iOS physical-device command`, so app-specific signing, provisioning, build flags, and product service values can stay in the private adapter instead of being hand-edited into generated workflows.
 
 For physical-device work, `platforms.ios.physicalDeviceName`, `platforms.ios.bundleIdentifier`, and `physicalDevice.privateEnv` values stay private. `prepare-ios-physical-device` exports the approved device and bundle values to the private command but does not print them in JSON output. Rendered workflows may contain private GitHub expressions such as `${{ secrets.EXAMPLE_SIGNING_TEAM }}` only in the downstream private repo.
 
@@ -243,6 +243,8 @@ python3 scripts/aak.py validate-ios-physical-device-receipt \
 Use `templates/ios-physical-device.receipt.example.json` when recording readiness proof. Keep filled receipts private if they include product-specific bundle identifiers, artifact paths, or evidence summaries.
 
 Use `templates/ios-device-lab-health.receipt.example.json` when recording device-lab health proof. The `ios-device-lab-health/v1` receipt records only sanitized lab state: approved device alias, Xcode availability, `devicectl` availability, approved alias resolution, lock state, Automation Mode readiness, optional WDA process cleanliness, command class, event names, and withheld evidence classes. It must not publish raw inventories, UDIDs, serial numbers, real device names, hostnames, local paths, process lists, WDA sessions, accessibility trees, private logs, account content, or app-specific smoke details.
+
+The rendered `ios-physical-device.yml` workflow includes a `require_lab_health` dispatch input. Keep it enabled for normal promotion runs so the workflow validates and requires a same-dispatch `ios-device-lab-health/v1` receipt with the same approval reference before preparing the selected physical-device command. Disable it only for an explicitly approved phased-adoption run where the private repo is still wiring lab-health support.
 
 Approval references must be opaque sanitized identifiers, not URLs, ticket titles, account names, or prose.
 
