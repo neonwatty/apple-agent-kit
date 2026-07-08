@@ -1519,6 +1519,9 @@ def validate_ios_device_lab_health_receipt_data(receipt: dict[str, Any]) -> list
 
     evidence = require_object(receipt, "evidence", errors, "root")
     validate_evidence_block(evidence, errors, screenshots_policy="none", result=result)
+    artifacts = evidence.get("artifacts")
+    if isinstance(artifacts, list) and artifacts:
+        errors.append("evidence.artifacts must be empty for lab-health receipts")
     expected_events = evidence.get("expectedEvents")
     if result == "succeeded" and isinstance(expected_events, list):
         for event_name in (
@@ -2403,7 +2406,7 @@ def build_ios_device_lab_health_plan(adapter: dict[str, Any]) -> tuple[dict[str,
     elif not SAFE_ID_RE.fullmatch(device_alias):
         errors.append("adapter.physicalDevice.deviceAlias must be a sanitized identifier")
 
-    require_string(ios_config, "physicalDeviceName", errors, "adapter.platforms.ios")
+    device_name = require_string(ios_config, "physicalDeviceName", errors, "adapter.platforms.ios")
     command = require_string(physical, "labHealthCommand", errors, "adapter.physicalDevice")
 
     raw_ax = require_bool(privacy, "rawAccessibilityTrees", errors, "adapter.privacy")
@@ -2429,6 +2432,7 @@ def build_ios_device_lab_health_plan(adapter: dict[str, Any]) -> tuple[dict[str,
             "command": command,
             "commandField": "labHealthCommand",
             "deviceAlias": device_alias,
+            "physicalDeviceName": device_name,
             "receiptPath": receipt_path,
             "artifactPaths": [receipt_path] if receipt_path else [],
             "physical_device_actions": True,
@@ -2638,6 +2642,7 @@ def command_prepare_ios_device_lab_health(args: argparse.Namespace) -> int:
         "#!/bin/bash",
         "set -euo pipefail",
         f"export AAK_LAB_HEALTH_DEVICE_ALIAS={shlex.quote(str(plan['deviceAlias']))}",
+        f"export AAK_LAB_HEALTH_DEVICE_NAME={shlex.quote(str(plan['physicalDeviceName']))}",
         f"export AAK_LAB_HEALTH_RECEIPT_PATH={shlex.quote(str(plan['receiptPath']))}",
         f"export AAK_LAB_HEALTH_APPROVAL_REF={shlex.quote(args.approval_ref)}",
         str(plan["command"]),

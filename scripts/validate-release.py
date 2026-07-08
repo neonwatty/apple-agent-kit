@@ -630,6 +630,7 @@ def check_cli() -> None:
     if missing_matrix.returncode == 0:
         fail("physical-device matrix mode must require adapter.physicalDevice.matrixCommand")
     with tempfile.TemporaryDirectory(prefix="aak-lab-health-prepare-") as lab_output:
+        lab_health_script = Path(lab_output) / "ios-device-lab-health.sh"
         run([
             "python3",
             "scripts/aak.py",
@@ -637,13 +638,16 @@ def check_cli() -> None:
             "--adapter",
             "templates/adapter.example.json",
             "--script",
-            str(Path(lab_output) / "ios-device-lab-health.sh"),
+            str(lab_health_script),
             "--approval",
             "ios-device-lab-health",
             "--approval-ref",
             "example-approval-001",
             "--json",
         ])
+        lab_health_script_text = lab_health_script.read_text(encoding="utf-8")
+        if "AAK_LAB_HEALTH_DEVICE_NAME=" not in lab_health_script_text:
+            fail("iOS device-lab health preparation must export the approved physical device name")
     run([
         "python3",
         "scripts/aak.py",
@@ -714,6 +718,37 @@ def check_cli() -> None:
         )
     if locked_lab.returncode == 0:
         fail("iOS device-lab health receipt validation must reject a locked device on succeeded receipts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as lab_artifact_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["evidence"]["artifacts"] = [
+            {
+                "label": "claimed-lab-artifact",
+                "path": "artifacts/ios-device-lab-health/claimed.json",
+                "sha256": "0" * 64,
+                "sizeBytes": 0,
+            }
+        ]
+        json.dump(modified, lab_artifact_receipt)
+        lab_artifact_receipt.flush()
+        lab_artifact = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                lab_artifact_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if lab_artifact.returncode == 0:
+        fail("iOS device-lab health receipts must be receipt-only and reject evidence artifacts")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_lab_command_receipt:
         modified = load_json("templates/ios-device-lab-health.receipt.example.json")
         modified["commands"][0]["result"] = "failed"

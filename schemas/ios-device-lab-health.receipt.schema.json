@@ -101,7 +101,7 @@
         "observedEventCount": { "type": "integer", "minimum": 0 },
         "artifacts": {
           "type": "array",
-          "items": { "$ref": "#/$defs/artifact" }
+          "maxItems": 0
         },
         "withheld": {
           "type": "array",
@@ -191,8 +191,13 @@
           },
           "evidence": {
             "type": "object",
-            "required": ["expectedEvents"],
+            "required": ["expectedEvents", "observedEventCount", "artifacts"],
             "properties": {
+              "observedEventCount": { "type": "integer", "minimum": 5 },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 0
+              },
               "expectedEvents": {
                 "type": "array",
                 "allOf": [

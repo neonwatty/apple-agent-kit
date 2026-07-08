@@ -46,14 +46,7 @@
       "automation-mode-ready"
     ],
     "observedEventCount": 5,
-    "artifacts": [
-      {
-        "label": "sanitized-lab-health-summary",
-        "path": "artifacts/ios-device-lab-health/lab-health-summary.json",
-        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "sizeBytes": 384
-      }
-    ],
+    "artifacts": [],
     "withheld": [
       {
         "label": "raw-device-inventory",
@@ -74,7 +67,7 @@
     "rawAccessibilityTrees": false,
     "redactSecrets": true,
     "assertions": [
-      "No UDID, serial number, device name, hostname, local path, or account value was published.",
+      "No hardware identifier, device name, host identifier, local path, or account value was published.",
       "No app install, app launch, screenshot, WDA session transcript, raw inventory, or raw preflight log was published."
     ]
   },
