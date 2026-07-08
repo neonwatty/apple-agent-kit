@@ -152,6 +152,8 @@ Use `templates/fixture-ui-smoke-command.example.sh` as a private-repo starting p
 The optional `physicalDevice` object describes manual, explicit-approval work against a private preview device. It is inert until a private workflow or operator runs `prepare-ios-physical-device`.
 
 - `physicalDevice.deviceAlias` is a sanitized alias for receipts. It is not a device name, UDID, serial number, or hostname.
+- `physicalDevice.labHealthCommand` is the private command for the reusable iOS device-lab health gate. It should prove lab readiness before deeper physical-device rungs without installing or launching the app.
+- `physicalDevice.labHealthReceiptPath` is the relative path where the private lab-health command writes an `ios-device-lab-health/v1` receipt. It defaults to `artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json`.
 - `physicalDevice.readinessCommand` is the private command that proves Xcode, `devicectl`, approved-device resolution, lock/readiness state, and Automation Mode without installing or launching the app.
 - `physicalDevice.smokeCommand` is the private command for the next rung after readiness, such as approved install, launch, XCTest, or UI smoke. Keep it absent or unused until readiness receipts are repeatable.
 - `physicalDevice.interactionCommand` is the private command for the next rung after install/launch smoke. It may prove a small approved interaction marker, such as a foreground process observation, private health event, or private log marker, but public receipts must still omit WDA/Appium sessions, screenshots, raw accessibility trees, raw device inventories, raw logs, device identifiers, account content, and local paths.
@@ -239,6 +241,8 @@ python3 scripts/aak.py validate-ios-physical-device-receipt \
 ```
 
 Use `templates/ios-physical-device.receipt.example.json` when recording readiness proof. Keep filled receipts private if they include product-specific bundle identifiers, artifact paths, or evidence summaries.
+
+Use `templates/ios-device-lab-health.receipt.example.json` when recording device-lab health proof. The `ios-device-lab-health/v1` receipt records only sanitized lab state: approved device alias, Xcode availability, `devicectl` availability, approved alias resolution, lock state, Automation Mode readiness, optional WDA process cleanliness, command class, event names, and withheld evidence classes. It must not publish raw inventories, UDIDs, serial numbers, real device names, hostnames, local paths, process lists, WDA sessions, accessibility trees, private logs, account content, or app-specific smoke details.
 
 Approval references must be opaque sanitized identifiers, not URLs, ticket titles, account names, or prose.
 

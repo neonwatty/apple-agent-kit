@@ -20,6 +20,7 @@ The private adapter must include an iOS platform with a private physical device 
   },
   "physicalDevice": {
     "deviceAlias": "preview-iphone",
+    "labHealthCommand": "make ios-device-lab-health",
     "readinessCommand": "make ios-device-readiness",
     "smokeCommand": "make ios-device-smoke",
     "interactionCommand": "make ios-device-interaction",
@@ -28,6 +29,7 @@ The private adapter must include an iOS platform with a private physical device 
     "wdaCommand": "make ios-device-wda",
     "matrixCommand": "make ios-device-matrix",
     "wdaOptIn": true,
+    "labHealthReceiptPath": "artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json",
     "receiptPath": "artifacts/ios-physical-device/ios-physical-device.receipt.json",
     "allowedEvidence": ["result-bundles", "hashes", "sterile-screenshots", "accessibility-assertions", "wda-session-assertions", "matrix-coverage"],
     "allowedArtifactGlobs": [
@@ -41,6 +43,37 @@ The private adapter must include an iOS platform with a private physical device 
 ```
 
 Adapters with a `physicalDevice` block must also set `ci.appleAgentKitRef` to a pinned Apple Agent Kit commit SHA. Do not run mutable `main` code on a self-hosted physical-device runner with private adapter secrets.
+
+## Device-Lab Health Gate
+
+Run the iOS device-lab health gate before deeper physical-device rungs when you need to prove the shared device lane is alive. The gate checks reusable lab conditions, not app behavior: Xcode availability, `devicectl` availability, approved alias resolution, unlocked state, Automation Mode readiness, and optional WDA process cleanup.
+
+The private adapter provides `physicalDevice.labHealthCommand`. That command writes an `ios-device-lab-health/v1` receipt to `physicalDevice.labHealthReceiptPath` or, when that field is absent, to `artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json`.
+
+Public lab-health receipts use sanitized aliases and booleans only. Do not upload screenshots, raw inventories, UDIDs, serial numbers, real device names, hostnames, local paths, process lists, WDA sessions, accessibility trees, private logs, account content, or app-specific smoke details.
+
+Validate the lab-health adapter and receipt with:
+
+```bash
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-device-lab-health-adapter \
+  --adapter .apple-agent-kit.json \
+  --json
+
+python3 path/to/apple-agent-kit/scripts/aak.py prepare-ios-device-lab-health \
+  --adapter .apple-agent-kit.json \
+  --script /tmp/aak-ios-device-lab-health.sh \
+  --approval ios-device-lab-health \
+  --approval-ref opaque-lab-health-approval-001 \
+  --json
+
+bash /tmp/aak-ios-device-lab-health.sh
+
+python3 path/to/apple-agent-kit/scripts/aak.py validate-ios-device-lab-health-receipt \
+  artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json \
+  --adapter .apple-agent-kit.json \
+  --approval-ref opaque-lab-health-approval-001 \
+  --json
+```
 
 ## Device Test Ladder
 

@@ -172,6 +172,8 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "accessibilityCommand",
                 "wdaCommand",
                 "matrixCommand",
+                "labHealthCommand",
+                "labHealthReceiptPath",
                 "wdaOptIn",
                 "receiptPath",
                 "allowedEvidence",
@@ -189,6 +191,8 @@ def validate_adapter_data(adapter: dict[str, Any]) -> list[str]:
                 "accessibilityCommand",
                 "wdaCommand",
                 "matrixCommand",
+                "labHealthCommand",
+                "labHealthReceiptPath",
                 "receiptPath",
             ):
                 value = physical_device.get(key)
@@ -1113,6 +1117,24 @@ def validate_evidence_block(evidence: dict[str, Any], errors: list[str], *, scre
             require_string(artifact, "reason", errors, path)
 
 
+def validate_privacy_block(privacy: dict[str, Any], errors: list[str], *, screenshots_policy: str, path_prefix: str = "privacy") -> None:
+    reject_unknown_keys(privacy, {"screenshots", "rawAccessibilityTrees", "redactSecrets", "assertions"}, errors, path_prefix)
+    screenshots = require_string(privacy, "screenshots", errors, path_prefix)
+    if screenshots and screenshots not in {"none", "sterile-only"}:
+        errors.append(f"{path_prefix}.screenshots must be none or sterile-only")
+    elif screenshots and screenshots != screenshots_policy:
+        errors.append(f"{path_prefix}.screenshots must be {screenshots_policy}")
+    raw_ax = require_bool(privacy, "rawAccessibilityTrees", errors, path_prefix)
+    redact = require_bool(privacy, "redactSecrets", errors, path_prefix)
+    if raw_ax:
+        errors.append(f"{path_prefix}.rawAccessibilityTrees must be false")
+    if not redact:
+        errors.append(f"{path_prefix}.redactSecrets must be true")
+    assertions = privacy.get("assertions")
+    if not isinstance(assertions, list) or not assertions or not all(isinstance(item, str) and item for item in assertions):
+        errors.append(f"{path_prefix}.assertions must be a non-empty list of strings")
+
+
 def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     collect_forbidden_contract_values(receipt, errors)
@@ -1380,6 +1402,150 @@ def validate_ios_physical_device_receipt_data(receipt: dict[str, Any]) -> list[s
                 errors.append("evidence.withheld must include raw-device-inventory for matrix receipts")
     if receipt_mode == "matrix":
         validate_matrix_receipt_block(receipt.get("matrix"), errors, result=result)
+
+    disproof = require_string(receipt, "strongestAttemptedDisproof", errors, "root")
+    if disproof and len(disproof) > 500:
+        errors.append("strongestAttemptedDisproof must be 500 characters or fewer")
+
+    return errors
+
+
+def validate_ios_device_lab_health_receipt_data(receipt: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    collect_forbidden_contract_values(receipt, errors)
+    reject_unknown_keys(
+        receipt,
+        {
+            "schemaVersion",
+            "kind",
+            "adapter",
+            "startedAt",
+            "completedAt",
+            "result",
+            "approval",
+            "target",
+            "lab",
+            "commands",
+            "evidence",
+            "privacy",
+            "strongestAttemptedDisproof",
+        },
+        errors,
+        "root",
+    )
+
+    if receipt.get("schemaVersion") != "ios-device-lab-health/v1":
+        errors.append("schemaVersion must be ios-device-lab-health/v1")
+    if receipt.get("kind") != "ios-device-lab-health.receipt":
+        errors.append("kind must be ios-device-lab-health.receipt")
+
+    adapter = require_object(receipt, "adapter", errors, "root")
+    reject_unknown_keys(adapter, {"name", "platform"}, errors, "adapter")
+    require_string(adapter, "name", errors, "adapter")
+    platform_name = require_string(adapter, "platform", errors, "adapter")
+    if platform_name and platform_name != "ios":
+        errors.append("adapter.platform must be ios")
+
+    require_datetime_string(receipt, "startedAt", errors, "root")
+    require_datetime_string(receipt, "completedAt", errors, "root")
+    result = require_string(receipt, "result", errors, "root")
+    if result and result not in {"succeeded", "failed", "canceled", "skipped", "timed-out"}:
+        errors.append("result has an unsupported value")
+
+    approval = require_object(receipt, "approval", errors, "root")
+    reject_unknown_keys(approval, {"mode", "approvalRef"}, errors, "approval")
+    approval_mode = require_string(approval, "mode", errors, "approval")
+    approval_ref = require_string(approval, "approvalRef", errors, "approval")
+    if approval_mode and approval_mode != "explicit-private-approval":
+        errors.append("approval.mode must be explicit-private-approval")
+    if approval_ref and len(approval_ref) > 256:
+        errors.append("approval.approvalRef must be 256 characters or fewer")
+    if approval_ref:
+        validate_safe_id(approval_ref, "approval.approvalRef", errors)
+
+    target = require_object(receipt, "target", errors, "root")
+    reject_unknown_keys(
+        target,
+        {"deviceAlias", "physicalDeviceActions", "appInstalled", "appLaunched", "wdaCleanupAttempted"},
+        errors,
+        "target",
+    )
+    alias = require_string(target, "deviceAlias", errors, "target")
+    if alias:
+        validate_safe_id(alias, "target.deviceAlias", errors)
+    physical_actions = require_bool(target, "physicalDeviceActions", errors, "target")
+    if not physical_actions:
+        errors.append("target.physicalDeviceActions must be true for an iOS device-lab health receipt")
+    for key in ("appInstalled", "appLaunched"):
+        value = require_bool(target, key, errors, "target")
+        if value:
+            errors.append(f"target.{key} must be false for an iOS device-lab health receipt")
+    if "wdaCleanupAttempted" in target:
+        require_bool(target, "wdaCleanupAttempted", errors, "target")
+
+    lab = require_object(receipt, "lab", errors, "root")
+    reject_unknown_keys(
+        lab,
+        {"xcodeAvailable", "devicectlAvailable", "deviceResolved", "deviceLocked", "automationModeReady", "wdaProcessClean"},
+        errors,
+        "lab",
+    )
+    for key in ("xcodeAvailable", "devicectlAvailable", "deviceResolved", "deviceLocked", "automationModeReady"):
+        require_bool(lab, key, errors, "lab")
+    if "wdaProcessClean" in lab:
+        require_bool(lab, "wdaProcessClean", errors, "lab")
+    if result == "succeeded":
+        for key in ("xcodeAvailable", "devicectlAvailable", "deviceResolved", "automationModeReady"):
+            if not lab.get(key):
+                errors.append(f"lab.{key} must be true when result is succeeded")
+        if lab.get("deviceLocked"):
+            errors.append("lab.deviceLocked must be false when result is succeeded")
+
+    commands = receipt.get("commands")
+    validate_receipt_commands(commands, errors)
+    if result == "succeeded" and isinstance(commands, list):
+        for index, command in enumerate(commands):
+            if not isinstance(command, dict):
+                continue
+            if command.get("result") != "succeeded":
+                errors.append(f"commands[{index}].result must be succeeded when receipt result is succeeded")
+            if command.get("exitCode") != 0:
+                errors.append(f"commands[{index}].exitCode must be 0 when receipt result is succeeded")
+        if not any(isinstance(command, dict) and command.get("class") == "ios-device-lab-health" for command in commands):
+            errors.append("commands must include an ios-device-lab-health command when result is succeeded")
+
+    privacy = require_object(receipt, "privacy", errors, "root")
+    validate_privacy_block(privacy, errors, screenshots_policy="none")
+
+    evidence = require_object(receipt, "evidence", errors, "root")
+    validate_evidence_block(evidence, errors, screenshots_policy="none", result=result)
+    artifacts = evidence.get("artifacts")
+    if isinstance(artifacts, list) and artifacts:
+        errors.append("evidence.artifacts must be empty for lab-health receipts")
+    expected_events = evidence.get("expectedEvents")
+    if isinstance(expected_events, list):
+        public_lab_events = {
+            "xcode-available",
+            "devicectl-available",
+            "approved-device-resolved",
+            "device-unlocked",
+            "automation-mode-ready",
+        }
+        if all(isinstance(event_name, str) for event_name in expected_events):
+            event_set = set(expected_events)
+            if len(event_set) != len(expected_events) or not event_set.issubset(public_lab_events):
+                errors.append("evidence.expectedEvents must use only the public lab-health event set")
+            if result == "succeeded" and event_set != public_lab_events:
+                errors.append("evidence.expectedEvents must exactly match the public lab-health event set")
+                for event_name in public_lab_events:
+                    if event_name not in expected_events:
+                        errors.append(f"evidence.expectedEvents must include {event_name} for succeeded lab-health receipts")
+    withheld = evidence.get("withheld")
+    if isinstance(withheld, list):
+        labels = {item.get("label") for item in withheld if isinstance(item, dict)}
+        for label in ("raw-device-inventory", "raw-preflight-log"):
+            if label not in labels:
+                errors.append(f"evidence.withheld must include {label}")
 
     disproof = require_string(receipt, "strongestAttemptedDisproof", errors, "root")
     if disproof and len(disproof) > 500:
@@ -1952,6 +2118,52 @@ def command_validate_ios_physical_device_receipt_path(
     return 0
 
 
+def command_validate_ios_device_lab_health_receipt_path(
+    path: Path,
+    *,
+    json_output: bool = False,
+    adapter_path: Path | None = None,
+    expected_approval_ref: str | None = None,
+) -> int:
+    receipt, errors = load_json_file(path)
+    adapter_plan: dict[str, Any] | None = None
+    if adapter_path is not None:
+        adapter, adapter_errors = load_and_validate_adapter(adapter_path.expanduser().resolve())
+        errors.extend(adapter_errors)
+        if adapter is not None:
+            plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+            errors.extend(plan_errors)
+            adapter_plan = plan
+    if receipt is not None:
+        errors.extend(validate_ios_device_lab_health_receipt_data(receipt))
+        approval = receipt.get("approval") if isinstance(receipt.get("approval"), dict) else {}
+        if expected_approval_ref is not None and approval.get("approvalRef") != expected_approval_ref:
+            errors.append("approval.approvalRef must match the workflow dispatch approval_ref")
+        if adapter_plan is not None:
+            target = receipt.get("target") if isinstance(receipt.get("target"), dict) else {}
+            if target.get("deviceAlias") != adapter_plan.get("deviceAlias"):
+                errors.append("target.deviceAlias must match adapter.physicalDevice.deviceAlias")
+    if errors:
+        if json_output:
+            emit_json({"ok": False, "path": str(path), "errors": errors})
+        else:
+            for error in errors:
+                eprint(f"error: {error}")
+        return 1
+    assert receipt is not None
+    if json_output:
+        emit_json({
+            "ok": True,
+            "path": str(path),
+            "result": receipt.get("result"),
+            "deviceAlias": (receipt.get("target") or {}).get("deviceAlias"),
+            "physical_device_actions": bool((receipt.get("target") or {}).get("physicalDeviceActions")),
+        })
+    else:
+        print(f"valid iOS device-lab health receipt: {(receipt.get('target') or {}).get('deviceAlias')}")
+    return 0
+
+
 def command_hash_artifact(args: argparse.Namespace) -> int:
     path = Path(args.path).expanduser().resolve()
     metadata, errors = artifact_metadata(path)
@@ -2183,6 +2395,59 @@ def build_ios_physical_device_plan(adapter: dict[str, Any], *, mode: str = "read
     )
 
 
+def build_ios_device_lab_health_plan(adapter: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    errors: list[str] = []
+    platforms = require_object(adapter, "platforms", errors, "adapter")
+    ios_config = platforms.get("ios") if isinstance(platforms.get("ios"), dict) else {}
+    if not ios_config:
+        errors.append("adapter.platforms.ios must be configured for device-lab health")
+        ios_config = {}
+
+    physical = require_object(adapter, "physicalDevice", errors, "adapter")
+    privacy = require_object(adapter, "privacy", errors, "adapter")
+
+    device_alias = physical.get("deviceAlias") or "preview-iphone"
+    if not isinstance(device_alias, str) or not device_alias:
+        errors.append("adapter.physicalDevice.deviceAlias must be a non-empty string when present")
+        device_alias = ""
+    elif not SAFE_ID_RE.fullmatch(device_alias):
+        errors.append("adapter.physicalDevice.deviceAlias must be a sanitized identifier")
+
+    device_name = require_string(ios_config, "physicalDeviceName", errors, "adapter.platforms.ios")
+    command = require_string(physical, "labHealthCommand", errors, "adapter.physicalDevice")
+
+    raw_ax = require_bool(privacy, "rawAccessibilityTrees", errors, "adapter.privacy")
+    redact = require_bool(privacy, "redactSecrets", errors, "adapter.privacy")
+    screenshots = require_string(privacy, "screenshots", errors, "adapter.privacy")
+    if raw_ax:
+        errors.append("adapter.privacy.rawAccessibilityTrees must be false")
+    if not redact:
+        errors.append("adapter.privacy.redactSecrets must be true")
+    if screenshots and screenshots not in {"none", "sterile-only"}:
+        errors.append("adapter.privacy.screenshots must be none or sterile-only")
+
+    receipt_path = physical.get("labHealthReceiptPath") or "artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json"
+    if not isinstance(receipt_path, str) or not receipt_path:
+        errors.append("adapter.physicalDevice.labHealthReceiptPath must be a non-empty string when present")
+        receipt_path = ""
+    elif receipt_path:
+        reject_unsafe_relative_path(receipt_path, "adapter.physicalDevice.labHealthReceiptPath", errors)
+
+    return (
+        {
+            "platform": "ios",
+            "command": command,
+            "commandField": "labHealthCommand",
+            "deviceAlias": device_alias,
+            "physicalDeviceName": device_name,
+            "receiptPath": receipt_path,
+            "artifactPaths": [receipt_path] if receipt_path else [],
+            "physical_device_actions": True,
+        },
+        errors,
+    )
+
+
 def write_github_output(path: Path, plan: dict[str, Any]) -> None:
     artifact_paths = plan.get("artifactPaths") or []
     with path.open("a", encoding="utf-8") as handle:
@@ -2348,6 +2613,70 @@ def command_prepare_ios_physical_device(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_prepare_ios_device_lab_health(args: argparse.Namespace) -> int:
+    if args.approval != "ios-device-lab-health":
+        message = "approval must exactly equal ios-device-lab-health"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 1
+    if not args.approval_ref or not SAFE_ID_RE.fullmatch(args.approval_ref):
+        message = "--approval-ref must be a sanitized identifier"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 1
+
+    adapter_path = Path(args.adapter).expanduser().resolve()
+    adapter, errors = load_and_validate_adapter(adapter_path)
+    plan: dict[str, Any] = {}
+    if adapter is not None:
+        plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+        errors.extend(plan_errors)
+    if errors:
+        if args.json:
+            emit_json({"ok": False, "path": str(adapter_path), "errors": sanitize_adapter_file_errors(errors)})
+        else:
+            for error in sanitize_adapter_file_errors(errors):
+                eprint(f"error: {error}")
+        return 1
+
+    script_path = Path(args.script).expanduser().resolve()
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_lines = [
+        "#!/bin/bash",
+        "set -euo pipefail",
+        f"export AAK_LAB_HEALTH_DEVICE_ALIAS={shlex.quote(str(plan['deviceAlias']))}",
+        f"export AAK_LAB_HEALTH_DEVICE_NAME={shlex.quote(str(plan['physicalDeviceName']))}",
+        f"export AAK_LAB_HEALTH_RECEIPT_PATH={shlex.quote(str(plan['receiptPath']))}",
+        f"export AAK_LAB_HEALTH_APPROVAL_REF={shlex.quote(args.approval_ref)}",
+        str(plan["command"]),
+        "",
+    ]
+    script_path.write_text("\n".join(script_lines), encoding="utf-8")
+    script_path.chmod(0o700)
+    if args.github_output:
+        write_physical_github_output(Path(args.github_output).expanduser().resolve(), plan)
+
+    if args.json:
+        emit_json({
+            "ok": True,
+            "path": str(adapter_path),
+            "plan": {
+                "artifactCount": len(plan.get("artifactPaths") or []),
+                "commandField": plan.get("commandField"),
+                "deviceAlias": plan.get("deviceAlias"),
+                "physical_device_actions": True,
+                "receiptPathConfigured": bool(plan.get("receiptPath")),
+            },
+        })
+    else:
+        print(f"prepared iOS device-lab health command: {script_path}")
+    return 0
+
+
 def command_validate_ios_physical_device_adapter(args: argparse.Namespace) -> int:
     message = (
         "iOS physical-device adapter contract failed; refresh the private adapter secret "
@@ -2381,6 +2710,42 @@ def command_validate_ios_physical_device_adapter(args: argparse.Namespace) -> in
         })
     else:
         print(f"valid iOS physical-device adapter: {plan.get('deviceAlias')}")
+    return 0
+
+
+def command_validate_ios_device_lab_health_adapter(args: argparse.Namespace) -> int:
+    message = (
+        "iOS device-lab health adapter contract failed; refresh the private adapter secret "
+        "or checked-in adapter before dispatching this lane"
+    )
+    adapter_path = Path(args.adapter).expanduser().resolve()
+    adapter, errors = load_and_validate_adapter(adapter_path)
+    errors = sanitize_adapter_file_errors(errors)
+    plan: dict[str, Any] = {}
+    if adapter is not None:
+        plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+        errors.extend(plan_errors)
+
+    if errors:
+        eprint(message)
+        if args.json:
+            emit_json({"ok": False, "message": message, "errors": sanitize_adapter_file_errors(errors)})
+        else:
+            for error in sanitize_adapter_file_errors(errors):
+                eprint(f"error: {error}")
+        return 1
+
+    payload = {
+        "ok": True,
+        "deviceAlias": plan.get("deviceAlias"),
+        "commandField": plan.get("commandField"),
+        "receiptPathConfigured": bool(plan.get("receiptPath")),
+        "artifactCount": len(plan.get("artifactPaths") or []),
+    }
+    if args.json:
+        emit_json(payload)
+    else:
+        print(f"valid iOS device-lab health adapter: {plan.get('deviceAlias')}")
     return 0
 
 
@@ -2552,6 +2917,18 @@ def render_text(template_name: str, text: str, adapter: dict[str, Any]) -> str:
         plan, plan_errors = build_ios_physical_device_plan(adapter, mode="receipt")
         if not plan_errors:
             text = text.replace("        # AAK_PRIVATE_ENV\n", render_github_env_block(plan.get("privateEnv") or {}))
+        else:
+            text = text.replace("        # AAK_PRIVATE_ENV\n", "")
+    if template_name == "ios-device-lab-health.yml":
+        label_text = "[" + ", ".join(physical_labels) + "]"
+        text = re.sub(r"runs-on: \[[^\n]+\]", f"runs-on: {label_text}", text)
+        if SHA_RE.fullmatch(apple_agent_kit_ref):
+            text = text.replace("ref: 0000000000000000000000000000000000000000", f"ref: {apple_agent_kit_ref}")
+        _plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+        physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+        private_env = physical.get("privateEnv") if isinstance(physical.get("privateEnv"), dict) else {}
+        if not plan_errors:
+            text = text.replace("        # AAK_PRIVATE_ENV\n", render_github_env_block(private_env))
         else:
             text = text.replace("        # AAK_PRIVATE_ENV\n", "")
     if template_name in {"macos-runner-health.yml", "macos-ci-eligibility.yml", "macos-fixture-ui-smoke.yml"}:
@@ -3288,6 +3665,29 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
 
+    lab_receipt_parser = subparsers.add_parser(
+        "validate-ios-device-lab-health-receipt",
+        help="Validate an iOS device-lab health proof receipt JSON file.",
+    )
+    lab_receipt_parser.add_argument("path", help="iOS device-lab health receipt JSON path.")
+    lab_receipt_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    lab_receipt_parser.add_argument(
+        "--adapter",
+        help="Optional adapter JSON path used to require target.deviceAlias to match physicalDevice.deviceAlias.",
+    )
+    lab_receipt_parser.add_argument(
+        "--approval-ref",
+        help="Expected private approval reference from the workflow dispatch.",
+    )
+    lab_receipt_parser.set_defaults(
+        func=lambda args: command_validate_ios_device_lab_health_receipt_path(
+            Path(args.path),
+            json_output=args.json,
+            adapter_path=Path(args.adapter) if args.adapter else None,
+            expected_approval_ref=args.approval_ref,
+        )
+    )
+
     fixture_prepare_parser = subparsers.add_parser(
         "prepare-fixture-ui-smoke",
         help="Prepare a fixture UI smoke command script and artifact outputs from an adapter.",
@@ -3326,6 +3726,26 @@ def build_parser() -> argparse.ArgumentParser:
     physical_prepare_parser.add_argument("--mode", choices=list(IOS_PHYSICAL_DEVICE_MODES), default="readiness", help="Physical-device command mode to prepare.")
     physical_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     physical_prepare_parser.set_defaults(func=command_prepare_ios_physical_device)
+
+    lab_validate_parser = subparsers.add_parser(
+        "validate-ios-device-lab-health-adapter",
+        help="Validate that an adapter can dispatch the iOS device-lab health lane.",
+    )
+    lab_validate_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
+    lab_validate_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    lab_validate_parser.set_defaults(func=command_validate_ios_device_lab_health_adapter)
+
+    lab_prepare_parser = subparsers.add_parser(
+        "prepare-ios-device-lab-health",
+        help="Prepare a private iOS device-lab health command from an adapter.",
+    )
+    lab_prepare_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")
+    lab_prepare_parser.add_argument("--script", required=True, help="Output script path.")
+    lab_prepare_parser.add_argument("--approval", required=True, help="Must equal ios-device-lab-health.")
+    lab_prepare_parser.add_argument("--approval-ref", required=True, help="Sanitized private approval reference.")
+    lab_prepare_parser.add_argument("--github-output", help="Optional GitHub output file.")
+    lab_prepare_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    lab_prepare_parser.set_defaults(func=command_prepare_ios_device_lab_health)
 
     render_parser = subparsers.add_parser("render-workflows", help="Render workflow templates from an adapter.")
     render_parser.add_argument("--adapter", required=True, help="Adapter JSON path.")

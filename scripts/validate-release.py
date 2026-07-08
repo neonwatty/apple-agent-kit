@@ -41,6 +41,7 @@ REQUIRED_FILES = [
     "skills/macos-fixture-ui-smoke/SKILL.md",
     "schemas/fixture-ui-smoke.receipt.schema.json",
     "schemas/ios-physical-device.receipt.schema.json",
+    "schemas/ios-device-lab-health.receipt.schema.json",
     "schemas/manual-remote-pr-session.job-request.schema.json",
     "schemas/manual-remote-pr-session.receipt.schema.json",
     "templates/adapter.example.json",
@@ -54,10 +55,12 @@ REQUIRED_FILES = [
     "templates/ios-physical-device-accessibility.receipt.example.json",
     "templates/ios-physical-device-wda.receipt.example.json",
     "templates/ios-physical-device-matrix.receipt.example.json",
+    "templates/ios-device-lab-health.receipt.example.json",
     "templates/xcresult-summary.example.json",
     "templates/xcresult-tests.example.json",
     "templates/github-actions/ios-simulator-fixture-ui-smoke.yml",
     "templates/github-actions/ios-physical-device.yml",
+    "templates/github-actions/ios-device-lab-health.yml",
     "templates/github-actions/macos-fixture-ui-smoke.yml",
     "templates/github-actions/manual-remote-pr-session.yml",
     "templates/manual-remote-pr-session.job-request.example.json",
@@ -68,6 +71,7 @@ PROOF_RECORDS = [
     "docs/proof-records/foil-ios-ci-eligibility-2026-06-25.md",
     "docs/proof-records/foil-macos-ci-eligibility-2026-06-25.md",
     "docs/proof-records/prcard-ios-ci-eligibility-2026-06-27.md",
+    "docs/proof-records/ios-device-lab-health-private-preview-2026-07-08.md",
 ]
 
 PRIVATE_KEY_SUFFIX = "PRIVATE " + "KEY"
@@ -384,6 +388,7 @@ def check_cli() -> None:
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/fixture-ui-smoke.receipt.example.json", "--json"])
     run(["python3", "scripts/aak.py", "validate-fixture-ui-smoke-receipt", "templates/ios-simulator-fixture-ui-smoke.receipt.example.json", "--json"])
     physical_receipt_schema = load_json("schemas/ios-physical-device.receipt.schema.json")
+    lab_health_schema = load_json("schemas/ios-device-lab-health.receipt.schema.json")
     with tempfile.TemporaryDirectory(prefix="aak-physical-prepare-") as physical_output:
         run([
             "python3",
@@ -624,6 +629,301 @@ def check_cli() -> None:
         )
     if missing_matrix.returncode == 0:
         fail("physical-device matrix mode must require adapter.physicalDevice.matrixCommand")
+    with tempfile.TemporaryDirectory(prefix="aak-lab-health-prepare-") as lab_output:
+        lab_health_script = Path(lab_output) / "ios-device-lab-health.sh"
+        run([
+            "python3",
+            "scripts/aak.py",
+            "prepare-ios-device-lab-health",
+            "--adapter",
+            "templates/adapter.example.json",
+            "--script",
+            str(lab_health_script),
+            "--approval",
+            "ios-device-lab-health",
+            "--approval-ref",
+            "example-approval-001",
+            "--json",
+        ])
+        lab_health_script_text = lab_health_script.read_text(encoding="utf-8")
+        if "AAK_LAB_HEALTH_DEVICE_NAME=" not in lab_health_script_text:
+            fail("iOS device-lab health preparation must export the approved physical device name")
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-device-lab-health-adapter",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--json",
+    ])
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_lab_command_adapter:
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"].pop("labHealthCommand", None)
+        json.dump(modified, missing_lab_command_adapter)
+        missing_lab_command_adapter.flush()
+        missing_lab_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-adapter",
+                "--adapter",
+                missing_lab_command_adapter.name,
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_lab_command.returncode == 0:
+        fail("iOS device-lab health adapter validation must require physicalDevice.labHealthCommand")
+    run([
+        "python3",
+        "scripts/aak.py",
+        "validate-ios-device-lab-health-receipt",
+        "templates/ios-device-lab-health.receipt.example.json",
+        "--adapter",
+        "templates/adapter.example.json",
+        "--approval-ref",
+        "example-approval-001",
+        "--json",
+    ])
+    lab_health_receipt = load_json("templates/ios-device-lab-health.receipt.example.json")
+    if lab_health_receipt.get("schemaVersion") != "ios-device-lab-health/v1":
+        fail("iOS device-lab health receipt example must use schemaVersion ios-device-lab-health/v1")
+    lab_health_properties = lab_health_schema.get("properties")
+    if not isinstance(lab_health_properties, dict) or "lab" not in lab_health_properties:
+        fail("iOS device-lab health receipt schema must define lab properties")
+    lab_base_expected_events = (
+        lab_health_properties
+        .get("evidence", {})
+        .get("properties", {})
+        .get("expectedEvents", {})
+    )
+    if lab_base_expected_events.get("maxItems") != 5 or "enum" not in lab_base_expected_events.get("items", {}):
+        fail("iOS device-lab health schema must restrict all expectedEvents to the public event vocabulary")
+    lab_success_expected_events = (
+        lab_health_schema.get("allOf", [{}])[0]
+        .get("then", {})
+        .get("properties", {})
+        .get("evidence", {})
+        .get("properties", {})
+        .get("expectedEvents", {})
+    )
+    if lab_success_expected_events.get("maxItems") != 5:
+        fail("iOS device-lab health schema must keep succeeded expectedEvents fixed to the public event set")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as locked_lab_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["lab"]["deviceLocked"] = True
+        json.dump(modified, locked_lab_receipt)
+        locked_lab_receipt.flush()
+        locked_lab = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                locked_lab_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if locked_lab.returncode == 0:
+        fail("iOS device-lab health receipt validation must reject a locked device on succeeded receipts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as lab_artifact_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["evidence"]["artifacts"] = [
+            {
+                "label": "claimed-lab-artifact",
+                "path": "artifacts/ios-device-lab-health/claimed.json",
+                "sha256": "0" * 64,
+                "sizeBytes": 0,
+            }
+        ]
+        json.dump(modified, lab_artifact_receipt)
+        lab_artifact_receipt.flush()
+        lab_artifact = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                lab_artifact_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if lab_artifact.returncode == 0:
+        fail("iOS device-lab health receipts must be receipt-only and reject evidence artifacts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as extra_lab_event_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["evidence"]["expectedEvents"].append("private-extra-event")
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, extra_lab_event_receipt)
+        extra_lab_event_receipt.flush()
+        extra_lab_event = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                extra_lab_event_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if extra_lab_event.returncode == 0:
+        fail("iOS device-lab health receipts must reject non-public expected events")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_extra_lab_event_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["result"] = "failed"
+        modified["commands"][0]["result"] = "failed"
+        modified["commands"][0]["exitCode"] = 1
+        modified["evidence"]["expectedEvents"] = ["xcode-available", "private-extra-event"]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, failed_extra_lab_event_receipt)
+        failed_extra_lab_event_receipt.flush()
+        failed_extra_lab_event = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                failed_extra_lab_event_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if failed_extra_lab_event.returncode == 0:
+        fail("iOS device-lab health failed receipts must reject non-public expected events")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as malformed_lab_event_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["evidence"]["expectedEvents"] = [{"private": "event"}]
+        modified["evidence"]["observedEventCount"] = 1
+        json.dump(modified, malformed_lab_event_receipt)
+        malformed_lab_event_receipt.flush()
+        malformed_lab_event = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                malformed_lab_event_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if malformed_lab_event.returncode == 0:
+        fail("iOS device-lab health receipts must reject malformed expected events")
+    try:
+        malformed_lab_event_payload = json.loads(malformed_lab_event.stdout)
+    except json.JSONDecodeError as exc:
+        fail(f"iOS device-lab health malformed expected events must return JSON errors: {exc}")
+    if malformed_lab_event_payload.get("ok") is not False:
+        fail("iOS device-lab health malformed expected events must report structured validation failure")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_lab_command_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["commands"][0]["result"] = "failed"
+        modified["commands"][0]["exitCode"] = 1
+        json.dump(modified, failed_lab_command_receipt)
+        failed_lab_command_receipt.flush()
+        failed_lab_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                failed_lab_command_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if failed_lab_command.returncode == 0:
+        fail("iOS device-lab health receipt validation must reject failed commands on succeeded receipts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_app_installed_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["target"].pop("appInstalled", None)
+        json.dump(modified, missing_app_installed_receipt)
+        missing_app_installed_receipt.flush()
+        missing_app_installed = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                missing_app_installed_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_app_installed.returncode == 0:
+        fail("iOS device-lab health receipt validation must require target.appInstalled")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_app_launched_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["target"].pop("appLaunched", None)
+        json.dump(modified, missing_app_launched_receipt)
+        missing_app_launched_receipt.flush()
+        missing_app_launched = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                missing_app_launched_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if missing_app_launched.returncode == 0:
+        fail("iOS device-lab health receipt validation must require target.appLaunched")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_matrix_metadata_adapter:
         modified = load_json("templates/adapter.example.json")
         modified["deviceTest"]["ios"].pop("matrix", None)
@@ -2088,6 +2388,10 @@ def check_cli() -> None:
         or "deviceTest.ios.matrix" not in adapter_contract
     ):
         fail("adapter contract docs must document physicalDevice matrix coverage")
+    if "labHealthCommand" not in adopting_physical or "ios-device-lab-health" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document device-lab health")
+    if "physicalDevice.labHealthCommand" not in adapter_contract or "ios-device-lab-health/v1" not in adapter_contract:
+        fail("adapter contract docs must document iOS device-lab health")
     run([
         "python3",
         "scripts/aak.py",
@@ -2390,6 +2694,20 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must not interpolate mode directly into shell commands")
         if "steps.validate-physical-receipt.outcome == 'success'" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must gate receipt and evidence uploads on receipt validation")
+        lab_health_workflow = Path(output) / "ios-device-lab-health.yml"
+        if not lab_health_workflow.is_file():
+            fail("iOS device-lab health workflow was not rendered")
+        lab_health_workflow_text = lab_health_workflow.read_text(encoding="utf-8")
+        for required_text in (
+            "validate-ios-device-lab-health-adapter",
+            "prepare-ios-device-lab-health",
+            "validate-ios-device-lab-health-receipt",
+            "ios-device-lab-health",
+        ):
+            if required_text not in lab_health_workflow_text:
+                fail(f"iOS device-lab health workflow must contain {required_text}")
+        if "ref: 0123456789abcdef0123456789abcdef01234567" not in lab_health_workflow_text:
+            fail("iOS device-lab health workflow must render a pinned Apple Agent Kit ref")
 
 
 def iter_public_text_files() -> list[Path]:
