@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,7 @@ TEMPLATE_DIR = ROOT / "templates" / "github-actions"
 SECRET_KEY_RE = re.compile(r"(token|secret|password|api[_-]?key|private[_-]?key)", re.I)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+GITHUB_ENV_EXPRESSION_RE = re.compile(r"^\s*\${{\s*(?:secrets|vars)\.([A-Z_][A-Z0-9_]*)\s*}}\s*$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 CODEX_CAPABILITIES = {"computer-use", "browser-use"}
 REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -2854,6 +2856,25 @@ def render_github_env_value(value: str) -> str:
     return json.dumps(value)
 
 
+def resolve_local_private_env(private_env: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    resolved: dict[str, str] = {}
+    errors: list[str] = []
+    for key in sorted(private_env):
+        value = private_env[key]
+        match = GITHUB_ENV_EXPRESSION_RE.fullmatch(value)
+        if match:
+            local_name = match.group(1)
+            if local_name not in os.environ:
+                errors.append(
+                    "adapter.physicalDevice.privateEnv contains unresolved GitHub expressions for local --run-private"
+                )
+                continue
+            resolved[key] = os.environ[local_name]
+        else:
+            resolved[key] = value
+    return resolved, errors
+
+
 def render_github_env_block(private_env: dict[str, str], *, indent: str = "        ") -> str:
     if not private_env:
         return ""
@@ -2971,6 +2992,404 @@ def command_render_workflows(args: argparse.Namespace) -> int:
     (output / "render-receipt.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     emit_json(receipt)
     return 0
+
+
+def assert_ios_physical_lab_health_preflight_workflow(
+    physical_workflow_text: str,
+    lab_health_workflow_text: str,
+    *,
+    expected_ref: str | None = None,
+    private_env_keys: list[str] | None = None,
+) -> tuple[dict[str, bool], list[str]]:
+    errors: list[str] = []
+    ref_expected = bool(expected_ref and SHA_RE.fullmatch(expected_ref))
+    assertions: dict[str, bool] = {
+        "aakRefPinned": not ref_expected
+        or (f"ref: {expected_ref}" in physical_workflow_text and f"ref: {expected_ref}" in lab_health_workflow_text),
+        "requireLabHealthInput": "require_lab_health:" in physical_workflow_text and "default: true" in physical_workflow_text,
+        "labAdapterValidationPresent": "validate-ios-device-lab-health-adapter" in physical_workflow_text,
+        "labReceiptValidationPresent": "validate-ios-device-lab-health-receipt" in physical_workflow_text,
+        "labSuccessAssertionPresent": "Require iOS device-lab health success" in physical_workflow_text
+        and "iOS device-lab health receipt result must be succeeded before physical-device command preparation" in physical_workflow_text,
+        "sameApprovalRefInRenderedWorkflow": physical_workflow_text.count('--approval-ref "$AAK_DISPATCH_APPROVAL_REF"') >= 3,
+    }
+
+    validate_lab_index = physical_workflow_text.find("Validate iOS device-lab health receipt")
+    require_lab_success_index = physical_workflow_text.find("Require iOS device-lab health success")
+    prepare_physical_index = physical_workflow_text.find("Prepare iOS physical-device command")
+    assertions["labValidationBeforePhysicalPrepare"] = (
+        validate_lab_index >= 0 and prepare_physical_index >= 0 and validate_lab_index < prepare_physical_index
+    )
+    assertions["labSuccessBeforePhysicalPrepare"] = (
+        require_lab_success_index >= 0 and prepare_physical_index >= 0 and require_lab_success_index < prepare_physical_index
+    )
+
+    run_lab_index = physical_workflow_text.find("Run iOS device-lab health command")
+    run_physical_index = physical_workflow_text.find("Run iOS physical-device command")
+    validate_physical_index = physical_workflow_text.find("Validate iOS physical-device receipt")
+    private_env_keys = private_env_keys or []
+    private_env_scoped = True
+    for key in private_env_keys:
+        private_env_matches = [
+            match.start()
+            for match in re.finditer(
+                re.escape(f"{key}: "),
+                physical_workflow_text,
+            )
+        ]
+        private_env_scoped = private_env_scoped and (
+            len(private_env_matches) == 2
+            and any(run_lab_index < index < validate_lab_index for index in private_env_matches)
+            and any(run_physical_index < index < validate_physical_index for index in private_env_matches)
+            and all(
+                run_lab_index < index < validate_lab_index
+                or run_physical_index < index < validate_physical_index
+                for index in private_env_matches
+            )
+        )
+    assertions["privateEnvScopedToCommandSteps"] = private_env_scoped
+
+    labels = {
+        "aakRefPinned": "rendered workflows must pin ci.appleAgentKitRef",
+        "requireLabHealthInput": "physical workflow must expose default-on require_lab_health",
+        "labAdapterValidationPresent": "physical workflow must validate the lab-health adapter",
+        "labReceiptValidationPresent": "physical workflow must validate the lab-health receipt",
+        "labSuccessAssertionPresent": "physical workflow must require a succeeded lab-health receipt",
+        "sameApprovalRefInRenderedWorkflow": "physical workflow must reuse the dispatch approval reference for lab-health and physical validation",
+        "labValidationBeforePhysicalPrepare": "physical workflow must validate lab-health before physical command preparation",
+        "labSuccessBeforePhysicalPrepare": "physical workflow must require lab-health success before physical command preparation",
+        "privateEnvScopedToCommandSteps": "private environment must be scoped to private command steps only",
+    }
+    for key, value in assertions.items():
+        if not value:
+            errors.append(labels[key])
+    return assertions, errors
+
+
+def render_workflows_to_directory(adapter: dict[str, Any], output: Path, *, force: bool = False) -> list[Path]:
+    if output.exists() and any(output.iterdir()) and not force:
+        raise FileExistsError(f"output directory is not empty: {output} (use --force)")
+    output.mkdir(parents=True, exist_ok=True)
+    rendered: list[Path] = []
+    for template in sorted(TEMPLATE_DIR.glob("*.yml")):
+        destination = output / template.name
+        destination.write_text(render_text(template.name, template.read_text(encoding="utf-8"), adapter), encoding="utf-8")
+        rendered.append(destination)
+    return rendered
+
+
+def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
+    if args.run_private and not args.approval_ref:
+        message = "--approval-ref is required with --run-private"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 1
+    if args.approval_ref and not SAFE_ID_RE.fullmatch(args.approval_ref):
+        message = "--approval-ref must be a sanitized identifier"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 1
+
+    repo_path = Path(args.repo).expanduser().resolve()
+    if not repo_path.is_dir():
+        message = "adopter repo not found"
+        if args.json:
+            emit_json({"ok": False, "errors": [message]})
+        else:
+            eprint(f"error: {message}")
+        return 66
+
+    adapter_path = Path(args.adapter).expanduser().resolve()
+    adapter, errors = load_and_validate_adapter(adapter_path)
+    errors = sanitize_adapter_file_errors(errors)
+    physical_plan: dict[str, Any] = {}
+    lab_plan: dict[str, Any] = {}
+    if adapter is not None:
+        lab_plan, lab_errors = build_ios_device_lab_health_plan(adapter)
+        physical_plan, physical_errors = build_ios_physical_device_plan(adapter, mode=args.mode)
+        errors.extend(lab_errors)
+        errors.extend(physical_errors)
+    if errors:
+        if args.json:
+            emit_json({"ok": False, "errors": sanitize_adapter_file_errors(errors)})
+        else:
+            for error in sanitize_adapter_file_errors(errors):
+                eprint(f"error: {error}")
+        return 1
+    assert adapter is not None
+
+    output_context: tempfile.TemporaryDirectory[str] | None = None
+    work_context: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        if args.output:
+            output = Path(args.output).expanduser().resolve()
+            output_persisted = True
+        else:
+            output_context = tempfile.TemporaryDirectory(prefix="aak-adopter-render-")
+            output = Path(output_context.name)
+            output_persisted = False
+
+        try:
+            rendered = render_workflows_to_directory(adapter, output, force=args.force)
+        except FileExistsError as exc:
+            if args.json:
+                emit_json({"ok": False, "errors": [str(exc)]})
+            else:
+                eprint(f"error: {exc}")
+            return 73
+
+        physical_workflow = output / "ios-physical-device.yml"
+        lab_workflow = output / "ios-device-lab-health.yml"
+        workflow_errors: list[str] = []
+        if not physical_workflow.is_file():
+            workflow_errors.append("rendered ios-physical-device.yml is missing")
+            physical_text = ""
+        else:
+            physical_text = physical_workflow.read_text(encoding="utf-8")
+        if not lab_workflow.is_file():
+            workflow_errors.append("rendered ios-device-lab-health.yml is missing")
+            lab_text = ""
+        else:
+            lab_text = lab_workflow.read_text(encoding="utf-8")
+
+        ci = adapter.get("ci") if isinstance(adapter.get("ci"), dict) else {}
+        kit_ref = ci.get("appleAgentKitRef") if isinstance(ci.get("appleAgentKitRef"), str) else None
+        assertions, assertion_errors = assert_ios_physical_lab_health_preflight_workflow(
+            physical_text,
+            lab_text,
+            expected_ref=kit_ref,
+            private_env_keys=sorted((physical_plan.get("privateEnv") or {}).keys()),
+        )
+        workflow_errors.extend(assertion_errors)
+
+        private_run: dict[str, Any] = {
+            "requested": bool(args.run_private),
+            "labHealthReceiptValidated": False,
+            "labHealthSucceeded": False,
+            "physicalReceiptValidated": False,
+            "physicalSucceeded": False,
+            "sameApprovalRef": bool(args.run_private),
+            "privateEnvResolved": False,
+        }
+        command_results: list[dict[str, Any]] = []
+        private_actions = False
+        if args.run_private and workflow_errors:
+            private_run["failedStep"] = "workflow-proof"
+        elif args.run_private:
+            resolved_private_env, private_env_errors = resolve_local_private_env(physical_plan.get("privateEnv") or {})
+            private_run["privateEnvCount"] = len(physical_plan.get("privateEnv") or {})
+            if private_env_errors:
+                workflow_errors.extend(private_env_errors)
+                private_run["failedStep"] = "resolve-private-env"
+            else:
+                private_run["privateEnvResolved"] = True
+            private_actions = "failedStep" not in private_run
+            if args.work_dir:
+                work_dir = Path(args.work_dir).expanduser().resolve()
+                work_dir.mkdir(parents=True, exist_ok=True)
+                work_persisted = True
+            else:
+                work_context = tempfile.TemporaryDirectory(prefix="aak-adopter-proof-")
+                work_dir = Path(work_context.name)
+                work_persisted = False
+
+            command_cwd = repo_path if args.command_cwd == "repo" else work_dir
+            lab_script = work_dir / "ios-device-lab-health.sh"
+            physical_script = work_dir / "ios-physical-device.sh"
+            lab_receipt = command_cwd / str(lab_plan.get("receiptPath", ""))
+            physical_receipt = command_cwd / str(physical_plan.get("receiptPath", ""))
+
+            private_command_env = os.environ.copy()
+            private_command_env.update(resolved_private_env)
+
+            def run_private_step(
+                name: str,
+                command: list[str],
+                cwd: Path,
+                *,
+                env: dict[str, str] | None = None,
+            ) -> tuple[int, str, str]:
+                completed = subprocess.run(command, cwd=cwd, env=env, check=False, capture_output=True, text=True)
+                command_results.append({"name": name, "exitCode": completed.returncode})
+                return completed.returncode, completed.stdout, completed.stderr
+
+            private_steps = [
+                (
+                    "prepare-lab",
+                    [
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "prepare-ios-device-lab-health",
+                        "--adapter",
+                        str(adapter_path),
+                        "--script",
+                        str(lab_script),
+                        "--approval",
+                        "ios-device-lab-health",
+                        "--approval-ref",
+                        str(args.approval_ref),
+                        "--json",
+                    ],
+                    ROOT,
+                ),
+            ]
+            if "failedStep" not in private_run:
+                for name, command, cwd in private_steps:
+                    code, _stdout, _stderr = run_private_step(name, command, cwd)
+                    if code != 0:
+                        private_run["failedStep"] = name
+                        break
+            if "failedStep" not in private_run:
+                lab_receipt.unlink(missing_ok=True)
+                command_results.append({"name": "reset-lab-receipt", "exitCode": 0})
+                lab_command_code, _stdout, _stderr = run_private_step(
+                    "run-lab",
+                    ["bash", str(lab_script)],
+                    command_cwd,
+                    env=private_command_env,
+                )
+                validate_lab_code, _stdout, _stderr = run_private_step(
+                    "validate-lab-receipt",
+                    [
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "validate-ios-device-lab-health-receipt",
+                        str(lab_receipt),
+                        "--adapter",
+                        str(adapter_path),
+                        "--approval-ref",
+                        str(args.approval_ref),
+                        "--json",
+                    ],
+                    ROOT,
+                )
+                if validate_lab_code != 0:
+                    private_run["failedStep"] = "validate-lab-receipt"
+            if "failedStep" not in private_run:
+                lab_receipt_data = json.loads(lab_receipt.read_text(encoding="utf-8"))
+                private_run["labHealthReceiptValidated"] = True
+                private_run["labHealthSucceeded"] = lab_receipt_data.get("result") == "succeeded"
+                command_results.append({
+                    "name": "assert-lab-succeeded",
+                    "exitCode": 0 if private_run["labHealthSucceeded"] else 1,
+                })
+                if not private_run["labHealthSucceeded"]:
+                    private_run["failedStep"] = "assert-lab-succeeded"
+                elif lab_command_code != 0:
+                    private_run["failedStep"] = "run-lab"
+            if "failedStep" not in private_run:
+                physical_steps = [
+                    (
+                        "prepare-physical",
+                        [
+                            sys.executable,
+                            str(Path(__file__).resolve()),
+                            "prepare-ios-physical-device",
+                            "--adapter",
+                            str(adapter_path),
+                            "--script",
+                            str(physical_script),
+                            "--approval",
+                            "ios-physical-device",
+                            "--approval-ref",
+                            str(args.approval_ref),
+                            "--mode",
+                            str(args.mode),
+                            "--json",
+                        ],
+                        ROOT,
+                    ),
+                    ("run-physical", ["bash", str(physical_script)], command_cwd),
+                    (
+                        "validate-physical-receipt",
+                        [
+                            sys.executable,
+                            str(Path(__file__).resolve()),
+                            "validate-ios-physical-device-receipt",
+                            str(physical_receipt),
+                            "--adapter",
+                            str(adapter_path),
+                            "--mode",
+                            str(args.mode),
+                            "--approval-ref",
+                            str(args.approval_ref),
+                            "--verify-artifacts",
+                            "--artifact-root",
+                            str(command_cwd),
+                            "--json",
+                        ],
+                        command_cwd,
+                    ),
+                ]
+                for name, command, cwd in physical_steps[:1]:
+                    code, _stdout, _stderr = run_private_step(name, command, cwd)
+                    if code != 0:
+                        private_run["failedStep"] = name
+                        break
+                if "failedStep" not in private_run:
+                    physical_receipt.unlink(missing_ok=True)
+                    command_results.append({"name": "reset-physical-receipt", "exitCode": 0})
+                if "failedStep" not in private_run:
+                    physical_command_code, _stdout, _stderr = run_private_step(
+                        "run-physical",
+                        ["bash", str(physical_script)],
+                        command_cwd,
+                        env=private_command_env,
+                    )
+                    validate_physical_name, validate_physical_command, validate_physical_cwd = physical_steps[2]
+                    validate_physical_code, _stdout, _stderr = run_private_step(
+                        validate_physical_name,
+                        validate_physical_command,
+                        validate_physical_cwd,
+                    )
+                    if validate_physical_code != 0:
+                        private_run["failedStep"] = "validate-physical-receipt"
+            if "failedStep" not in private_run:
+                physical_receipt_data = json.loads(physical_receipt.read_text(encoding="utf-8"))
+                private_run["physicalReceiptValidated"] = True
+                private_run["physicalSucceeded"] = physical_receipt_data.get("result") == "succeeded"
+                private_run["receiptClasses"] = ["ios-device-lab-health/v1", "ios-physical-device/v1"]
+                if not private_run["physicalSucceeded"]:
+                    private_run["failedStep"] = "assert-physical-succeeded"
+                elif physical_command_code != 0:
+                    private_run["failedStep"] = "run-physical"
+            private_run["commandCwd"] = args.command_cwd
+            private_run["workPersisted"] = work_persisted
+
+        ok = not workflow_errors and (not args.run_private or ("failedStep" not in private_run and private_run["physicalSucceeded"]))
+        payload = {
+            "ok": ok,
+            "mode": args.mode,
+            "runPrivate": bool(args.run_private),
+            "adopterRepoChecked": True,
+            "renderedWorkflowCount": len(rendered),
+            "outputPersisted": output_persisted,
+            "workflowAssertions": assertions,
+            "errors": workflow_errors,
+            "privateRun": private_run,
+            "commands": command_results,
+            "physical_device_actions": private_actions,
+        }
+        if args.json:
+            emit_json(payload)
+        else:
+            if ok:
+                print("valid iOS physical adopter proof")
+            else:
+                for error in workflow_errors:
+                    eprint(f"error: {error}")
+                if args.run_private and "failedStep" in private_run:
+                    eprint(f"error: private run failed at {private_run['failedStep']}")
+        return 0 if ok else 1
+    finally:
+        if output_context is not None:
+            output_context.cleanup()
+        if work_context is not None:
+            work_context.cleanup()
 
 
 def run_command(command: list[str], timeout: int = 20) -> tuple[int, str, str]:
@@ -3752,6 +4171,42 @@ def build_parser() -> argparse.ArgumentParser:
     render_parser.add_argument("--output", required=True, help="Output directory.")
     render_parser.add_argument("--force", action="store_true", help="Allow writing into a non-empty output directory.")
     render_parser.set_defaults(func=command_render_workflows)
+
+    adopter_parser = subparsers.add_parser(
+        "prove-ios-physical-adopter",
+        help="Prove a private iOS repo can consume the lab-health-gated physical-device workflow.",
+    )
+    adopter_parser.add_argument("--adapter", required=True, help="Private adapter JSON path.")
+    adopter_parser.add_argument("--repo", required=True, help="Adopter repo path.")
+    adopter_parser.add_argument(
+        "--mode",
+        choices=list(IOS_PHYSICAL_DEVICE_MODES),
+        default="readiness",
+        help="Physical-device mode to validate and optionally run.",
+    )
+    adopter_parser.add_argument("--output", help="Optional directory for rendered workflow review.")
+    adopter_parser.add_argument("--force", action="store_true", help="Allow writing into a non-empty output directory.")
+    adopter_parser.add_argument(
+        "--run-private",
+        action="store_true",
+        help="Run the private lab-health and physical-device commands after render proof.",
+    )
+    adopter_parser.add_argument(
+        "--approval-ref",
+        help="Sanitized private approval reference required with --run-private.",
+    )
+    adopter_parser.add_argument(
+        "--work-dir",
+        help="Optional work directory for prepared scripts and temp proof artifacts.",
+    )
+    adopter_parser.add_argument(
+        "--command-cwd",
+        choices=["repo", "work"],
+        default="repo",
+        help="Directory used to run private commands. Use work for temp-only local proof.",
+    )
+    adopter_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    adopter_parser.set_defaults(func=command_prove_ios_physical_adopter)
 
     xcode_parser = subparsers.add_parser("check-xcode", help="Summarize local Xcode readiness without device actions.")
     xcode_parser.add_argument("--json", action="store_true", help="Emit JSON.")
