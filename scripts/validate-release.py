@@ -694,6 +694,14 @@ def check_cli() -> None:
     lab_health_properties = lab_health_schema.get("properties")
     if not isinstance(lab_health_properties, dict) or "lab" not in lab_health_properties:
         fail("iOS device-lab health receipt schema must define lab properties")
+    lab_base_expected_events = (
+        lab_health_properties
+        .get("evidence", {})
+        .get("properties", {})
+        .get("expectedEvents", {})
+    )
+    if lab_base_expected_events.get("maxItems") != 5 or "enum" not in lab_base_expected_events.get("items", {}):
+        fail("iOS device-lab health schema must restrict all expectedEvents to the public event vocabulary")
     lab_success_expected_events = (
         lab_health_schema.get("allOf", [{}])[0]
         .get("then", {})
@@ -784,6 +792,34 @@ def check_cli() -> None:
         )
     if extra_lab_event.returncode == 0:
         fail("iOS device-lab health receipts must reject non-public expected events")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_extra_lab_event_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["result"] = "failed"
+        modified["commands"][0]["result"] = "failed"
+        modified["commands"][0]["exitCode"] = 1
+        modified["evidence"]["expectedEvents"] = ["xcode-available", "private-extra-event"]
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, failed_extra_lab_event_receipt)
+        failed_extra_lab_event_receipt.flush()
+        failed_extra_lab_event = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                failed_extra_lab_event_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if failed_extra_lab_event.returncode == 0:
+        fail("iOS device-lab health failed receipts must reject non-public expected events")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_lab_command_receipt:
         modified = load_json("templates/ios-device-lab-health.receipt.example.json")
         modified["commands"][0]["result"] = "failed"

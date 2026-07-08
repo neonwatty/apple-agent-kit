@@ -96,7 +96,17 @@
         "expectedEvents": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "xcode-available",
+              "devicectl-available",
+              "approved-device-resolved",
+              "device-unlocked",
+              "automation-mode-ready"
+            ]
+          }
         },
         "observedEventCount": { "type": "integer", "minimum": 0 },
         "artifacts": {
