@@ -2552,6 +2552,20 @@ def check_cli() -> None:
             fail("iOS physical-device workflow must not interpolate mode directly into shell commands")
         if "steps.validate-physical-receipt.outcome == 'success'" not in ios_physical_workflow_text:
             fail("iOS physical-device workflow must gate receipt and evidence uploads on receipt validation")
+        lab_health_workflow = Path(output) / "ios-device-lab-health.yml"
+        if not lab_health_workflow.is_file():
+            fail("iOS device-lab health workflow was not rendered")
+        lab_health_workflow_text = lab_health_workflow.read_text(encoding="utf-8")
+        for required_text in (
+            "validate-ios-device-lab-health-adapter",
+            "prepare-ios-device-lab-health",
+            "validate-ios-device-lab-health-receipt",
+            "ios-device-lab-health",
+        ):
+            if required_text not in lab_health_workflow_text:
+                fail(f"iOS device-lab health workflow must contain {required_text}")
+        if "ref: 0123456789abcdef0123456789abcdef01234567" not in lab_health_workflow_text:
+            fail("iOS device-lab health workflow must render a pinned Apple Agent Kit ref")
 
 
 def iter_public_text_files() -> list[Path]:

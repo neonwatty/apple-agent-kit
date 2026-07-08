@@ -1,0 +1,117 @@
+name: Apple Agent Kit iOS Device Lab Health
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Type ios-device-lab-health to run the gated device-lab health lane
+        required: true
+        type: string
+      approval_ref:
+        description: Private approval reference for this device-lab health run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-device-lab-health-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lab-health:
+    name: device lab health
+    runs-on: [self-hosted, macOS, ios-physical]
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Checkout Apple Agent Kit
+        uses: actions/checkout@v6
+        with:
+          repository: neonwatty/apple-agent-kit
+          ref: 0000000000000000000000000000000000000000
+          path: .aak/apple-agent-kit
+
+      - name: Materialize private adapter
+        env:
+          APPLE_AGENT_KIT_ADAPTER_JSON: ${{ secrets.APPLE_AGENT_KIT_ADAPTER_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_AGENT_KIT_ADAPTER_JSON"
+          printf '%s' "$APPLE_AGENT_KIT_ADAPTER_JSON" > .apple-agent-kit.json
+
+      - name: Validate private adapter
+        run: python3 .aak/apple-agent-kit/scripts/aak.py validate-adapter .apple-agent-kit.json --json
+
+      - name: Validate iOS device-lab health adapter
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py validate-ios-device-lab-health-adapter \
+            --adapter .apple-agent-kit.json \
+            --json
+
+      - name: Prepare iOS device-lab health command
+        id: lab-health
+        env:
+          AAK_DISPATCH_APPROVAL: ${{ github.event.inputs.approval }}
+          AAK_DISPATCH_APPROVAL_REF: ${{ github.event.inputs.approval_ref }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py prepare-ios-device-lab-health \
+            --adapter .apple-agent-kit.json \
+            --script .aak/ios-device-lab-health-command.sh \
+            --github-output "$GITHUB_OUTPUT" \
+            --approval "$AAK_DISPATCH_APPROVAL" \
+            --approval-ref "$AAK_DISPATCH_APPROVAL_REF"
+
+      - name: Reset iOS device-lab health receipt
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          from pathlib import Path
+
+          receipt = os.environ.get("AAK_LAB_HEALTH_RECEIPT_PATH", "")
+          if receipt:
+              Path(receipt).unlink(missing_ok=True)
+          PY
+        env:
+          AAK_LAB_HEALTH_RECEIPT_PATH: ${{ steps.lab-health.outputs.receipt_path }}
+
+      - name: Xcode readiness
+        run: python3 .aak/apple-agent-kit/scripts/aak.py check-xcode --json
+
+      - name: Run iOS device-lab health command
+        # AAK_PRIVATE_ENV
+        run: bash .aak/ios-device-lab-health-command.sh
+
+      - name: Validate iOS device-lab health receipt
+        id: validate-lab-health-receipt
+        if: ${{ always() && steps.lab-health.outputs.receipt_path != '' }}
+        env:
+          AAK_DISPATCH_APPROVAL_REF: ${{ github.event.inputs.approval_ref }}
+        run: |
+          set -euo pipefail
+          python3 .aak/apple-agent-kit/scripts/aak.py validate-ios-device-lab-health-receipt \
+            "${{ steps.lab-health.outputs.receipt_path }}" \
+            --adapter .apple-agent-kit.json \
+            --approval-ref "$AAK_DISPATCH_APPROVAL_REF" \
+            --json
+
+      - name: Device-lab health boundary assertion
+        if: ${{ always() && steps.validate-lab-health-receipt.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          echo "Device-lab health actions were explicitly approved for this run; raw device inventories, UDIDs, serials, host identifiers, screenshots, raw accessibility trees, WDA sessions, logs, local paths, and private account content must stay out of uploaded evidence."
+
+      - name: Upload iOS device-lab health receipt
+        if: ${{ always() && steps.lab-health.outputs.receipt_path != '' && steps.validate-lab-health-receipt.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-device-lab-health-receipt
+          path: ${{ steps.lab-health.outputs.receipt_path }}
+          if-no-files-found: warn
+          retention-days: 14

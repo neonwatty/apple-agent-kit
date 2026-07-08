@@ -2907,6 +2907,18 @@ def render_text(template_name: str, text: str, adapter: dict[str, Any]) -> str:
             text = text.replace("        # AAK_PRIVATE_ENV\n", render_github_env_block(plan.get("privateEnv") or {}))
         else:
             text = text.replace("        # AAK_PRIVATE_ENV\n", "")
+    if template_name == "ios-device-lab-health.yml":
+        label_text = "[" + ", ".join(physical_labels) + "]"
+        text = re.sub(r"runs-on: \[[^\n]+\]", f"runs-on: {label_text}", text)
+        if SHA_RE.fullmatch(apple_agent_kit_ref):
+            text = text.replace("ref: 0000000000000000000000000000000000000000", f"ref: {apple_agent_kit_ref}")
+        _plan, plan_errors = build_ios_device_lab_health_plan(adapter)
+        physical = adapter.get("physicalDevice") if isinstance(adapter.get("physicalDevice"), dict) else {}
+        private_env = physical.get("privateEnv") if isinstance(physical.get("privateEnv"), dict) else {}
+        if not plan_errors:
+            text = text.replace("        # AAK_PRIVATE_ENV\n", render_github_env_block(private_env))
+        else:
+            text = text.replace("        # AAK_PRIVATE_ENV\n", "")
     if template_name in {"macos-runner-health.yml", "macos-ci-eligibility.yml", "macos-fixture-ui-smoke.yml"}:
         label_text = "[" + ", ".join(macos_runner_labels) + "]"
         text = re.sub(r"runs-on: \[[^\n]+\]", f"runs-on: {label_text}", text)
