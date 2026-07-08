@@ -1524,13 +1524,17 @@ def validate_ios_device_lab_health_receipt_data(receipt: dict[str, Any]) -> list
         errors.append("evidence.artifacts must be empty for lab-health receipts")
     expected_events = evidence.get("expectedEvents")
     if result == "succeeded" and isinstance(expected_events, list):
-        for event_name in (
+        required_lab_events = {
             "xcode-available",
             "devicectl-available",
             "approved-device-resolved",
             "device-unlocked",
             "automation-mode-ready",
-        ):
+        }
+        event_set = set(expected_events)
+        if len(event_set) != len(expected_events) or event_set != required_lab_events:
+            errors.append("evidence.expectedEvents must exactly match the public lab-health event set")
+        for event_name in required_lab_events:
             if event_name not in expected_events:
                 errors.append(f"evidence.expectedEvents must include {event_name} for succeeded lab-health receipts")
     withheld = evidence.get("withheld")

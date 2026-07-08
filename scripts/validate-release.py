@@ -759,6 +759,31 @@ def check_cli() -> None:
         )
     if lab_artifact.returncode == 0:
         fail("iOS device-lab health receipts must be receipt-only and reject evidence artifacts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as extra_lab_event_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["evidence"]["expectedEvents"].append("private-extra-event")
+        modified["evidence"]["observedEventCount"] = len(modified["evidence"]["expectedEvents"])
+        json.dump(modified, extra_lab_event_receipt)
+        extra_lab_event_receipt.flush()
+        extra_lab_event = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                extra_lab_event_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if extra_lab_event.returncode == 0:
+        fail("iOS device-lab health receipts must reject non-public expected events")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_lab_command_receipt:
         modified = load_json("templates/ios-device-lab-health.receipt.example.json")
         modified["commands"][0]["result"] = "failed"
