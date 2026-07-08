@@ -71,6 +71,7 @@ PROOF_RECORDS = [
     "docs/proof-records/foil-ios-ci-eligibility-2026-06-25.md",
     "docs/proof-records/foil-macos-ci-eligibility-2026-06-25.md",
     "docs/proof-records/prcard-ios-ci-eligibility-2026-06-27.md",
+    "docs/proof-records/ios-device-lab-health-private-preview-2026-07-08.md",
 ]
 
 PRIVATE_KEY_SUFFIX = "PRIVATE " + "KEY"
@@ -2250,6 +2251,10 @@ def check_cli() -> None:
         or "deviceTest.ios.matrix" not in adapter_contract
     ):
         fail("adapter contract docs must document physicalDevice matrix coverage")
+    if "labHealthCommand" not in adopting_physical or "ios-device-lab-health" not in adopting_physical:
+        fail("iOS physical-device adoption docs must document device-lab health")
+    if "physicalDevice.labHealthCommand" not in adapter_contract or "ios-device-lab-health/v1" not in adapter_contract:
+        fail("adapter contract docs must document iOS device-lab health")
     run([
         "python3",
         "scripts/aak.py",
