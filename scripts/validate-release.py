@@ -713,6 +713,31 @@ def check_cli() -> None:
         )
     if locked_lab.returncode == 0:
         fail("iOS device-lab health receipt validation must reject a locked device on succeeded receipts")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as failed_lab_command_receipt:
+        modified = load_json("templates/ios-device-lab-health.receipt.example.json")
+        modified["commands"][0]["result"] = "failed"
+        modified["commands"][0]["exitCode"] = 1
+        json.dump(modified, failed_lab_command_receipt)
+        failed_lab_command_receipt.flush()
+        failed_lab_command = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "validate-ios-device-lab-health-receipt",
+                failed_lab_command_receipt.name,
+                "--adapter",
+                "templates/adapter.example.json",
+                "--approval-ref",
+                "example-approval-001",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if failed_lab_command.returncode == 0:
+        fail("iOS device-lab health receipt validation must reject failed commands on succeeded receipts")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as missing_app_installed_receipt:
         modified = load_json("templates/ios-device-lab-health.receipt.example.json")
         modified["target"].pop("appInstalled", None)

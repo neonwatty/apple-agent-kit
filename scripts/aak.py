@@ -1504,6 +1504,13 @@ def validate_ios_device_lab_health_receipt_data(receipt: dict[str, Any]) -> list
     commands = receipt.get("commands")
     validate_receipt_commands(commands, errors)
     if result == "succeeded" and isinstance(commands, list):
+        for index, command in enumerate(commands):
+            if not isinstance(command, dict):
+                continue
+            if command.get("result") != "succeeded":
+                errors.append(f"commands[{index}].result must be succeeded when receipt result is succeeded")
+            if command.get("exitCode") != 0:
+                errors.append(f"commands[{index}].exitCode must be 0 when receipt result is succeeded")
         if not any(isinstance(command, dict) and command.get("class") == "ios-device-lab-health" for command in commands):
             errors.append("commands must include an ios-device-lab-health command when result is succeeded")
 

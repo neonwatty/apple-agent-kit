@@ -173,6 +173,14 @@
           },
           "commands": {
             "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["result", "exitCode"],
+              "properties": {
+                "result": { "const": "succeeded" },
+                "exitCode": { "const": 0 }
+              }
+            },
             "contains": {
               "type": "object",
               "required": ["class"],
