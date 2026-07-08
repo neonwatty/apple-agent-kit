@@ -200,6 +200,9 @@
               },
               "expectedEvents": {
                 "type": "array",
+                "minItems": 5,
+                "maxItems": 5,
+                "uniqueItems": true,
                 "allOf": [
                   { "contains": { "const": "xcode-available" } },
                   { "contains": { "const": "devicectl-available" } },

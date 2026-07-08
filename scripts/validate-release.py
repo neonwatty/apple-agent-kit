@@ -694,6 +694,16 @@ def check_cli() -> None:
     lab_health_properties = lab_health_schema.get("properties")
     if not isinstance(lab_health_properties, dict) or "lab" not in lab_health_properties:
         fail("iOS device-lab health receipt schema must define lab properties")
+    lab_success_expected_events = (
+        lab_health_schema.get("allOf", [{}])[0]
+        .get("then", {})
+        .get("properties", {})
+        .get("evidence", {})
+        .get("properties", {})
+        .get("expectedEvents", {})
+    )
+    if lab_success_expected_events.get("maxItems") != 5:
+        fail("iOS device-lab health schema must keep succeeded expectedEvents fixed to the public event set")
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as locked_lab_receipt:
         modified = load_json("templates/ios-device-lab-health.receipt.example.json")
         modified["lab"]["deviceLocked"] = True
