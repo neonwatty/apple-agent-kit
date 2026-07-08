@@ -26,6 +26,7 @@ TEMPLATE_DIR = ROOT / "templates" / "github-actions"
 SECRET_KEY_RE = re.compile(r"(token|secret|password|api[_-]?key|private[_-]?key)", re.I)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+GITHUB_ENV_EXPRESSION_RE = re.compile(r"^\s*\${{\s*(?:secrets|vars)\.([A-Z_][A-Z0-9_]*)\s*}}\s*$")
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 CODEX_CAPABILITIES = {"computer-use", "browser-use"}
 REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -2855,6 +2856,25 @@ def render_github_env_value(value: str) -> str:
     return json.dumps(value)
 
 
+def resolve_local_private_env(private_env: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    resolved: dict[str, str] = {}
+    errors: list[str] = []
+    for key in sorted(private_env):
+        value = private_env[key]
+        match = GITHUB_ENV_EXPRESSION_RE.fullmatch(value)
+        if match:
+            local_name = match.group(1)
+            if local_name not in os.environ:
+                errors.append(
+                    "adapter.physicalDevice.privateEnv contains unresolved GitHub expressions for local --run-private"
+                )
+                continue
+            resolved[key] = os.environ[local_name]
+        else:
+            resolved[key] = value
+    return resolved, errors
+
+
 def render_github_env_block(private_env: dict[str, str], *, indent: str = "        ") -> str:
     if not private_env:
         return ""
@@ -3153,9 +3173,21 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
             "physicalReceiptValidated": False,
             "physicalSucceeded": False,
             "sameApprovalRef": bool(args.run_private),
+            "privateEnvResolved": False,
         }
         command_results: list[dict[str, Any]] = []
-        if args.run_private:
+        private_actions = False
+        if args.run_private and workflow_errors:
+            private_run["failedStep"] = "workflow-proof"
+        elif args.run_private:
+            resolved_private_env, private_env_errors = resolve_local_private_env(physical_plan.get("privateEnv") or {})
+            private_run["privateEnvCount"] = len(physical_plan.get("privateEnv") or {})
+            if private_env_errors:
+                workflow_errors.extend(private_env_errors)
+                private_run["failedStep"] = "resolve-private-env"
+            else:
+                private_run["privateEnvResolved"] = True
+            private_actions = "failedStep" not in private_run
             if args.work_dir:
                 work_dir = Path(args.work_dir).expanduser().resolve()
                 work_dir.mkdir(parents=True, exist_ok=True)
@@ -3171,8 +3203,17 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
             lab_receipt = command_cwd / str(lab_plan.get("receiptPath", ""))
             physical_receipt = command_cwd / str(physical_plan.get("receiptPath", ""))
 
-            def run_private_step(name: str, command: list[str], cwd: Path) -> tuple[int, str, str]:
-                completed = subprocess.run(command, cwd=cwd, check=False, capture_output=True, text=True)
+            private_command_env = os.environ.copy()
+            private_command_env.update(resolved_private_env)
+
+            def run_private_step(
+                name: str,
+                command: list[str],
+                cwd: Path,
+                *,
+                env: dict[str, str] | None = None,
+            ) -> tuple[int, str, str]:
+                completed = subprocess.run(command, cwd=cwd, env=env, check=False, capture_output=True, text=True)
                 command_results.append({"name": name, "exitCode": completed.returncode})
                 return completed.returncode, completed.stdout, completed.stderr
 
@@ -3195,8 +3236,23 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
                     ],
                     ROOT,
                 ),
-                ("run-lab", ["bash", str(lab_script)], command_cwd),
-                (
+            ]
+            if "failedStep" not in private_run:
+                for name, command, cwd in private_steps:
+                    code, _stdout, _stderr = run_private_step(name, command, cwd)
+                    if code != 0:
+                        private_run["failedStep"] = name
+                        break
+            if "failedStep" not in private_run:
+                lab_receipt.unlink(missing_ok=True)
+                command_results.append({"name": "reset-lab-receipt", "exitCode": 0})
+                lab_command_code, _stdout, _stderr = run_private_step(
+                    "run-lab",
+                    ["bash", str(lab_script)],
+                    command_cwd,
+                    env=private_command_env,
+                )
+                validate_lab_code, _stdout, _stderr = run_private_step(
                     "validate-lab-receipt",
                     [
                         sys.executable,
@@ -3210,13 +3266,9 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
                         "--json",
                     ],
                     ROOT,
-                ),
-            ]
-            for name, command, cwd in private_steps:
-                code, _stdout, _stderr = run_private_step(name, command, cwd)
-                if code != 0:
-                    private_run["failedStep"] = name
-                    break
+                )
+                if validate_lab_code != 0:
+                    private_run["failedStep"] = "validate-lab-receipt"
             if "failedStep" not in private_run:
                 lab_receipt_data = json.loads(lab_receipt.read_text(encoding="utf-8"))
                 private_run["labHealthReceiptValidated"] = True
@@ -3227,6 +3279,8 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
                 })
                 if not private_run["labHealthSucceeded"]:
                     private_run["failedStep"] = "assert-lab-succeeded"
+                elif lab_command_code != 0:
+                    private_run["failedStep"] = "run-lab"
             if "failedStep" not in private_run:
                 physical_steps = [
                     (
@@ -3271,16 +3325,38 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
                         command_cwd,
                     ),
                 ]
-                for name, command, cwd in physical_steps:
+                for name, command, cwd in physical_steps[:1]:
                     code, _stdout, _stderr = run_private_step(name, command, cwd)
                     if code != 0:
                         private_run["failedStep"] = name
                         break
+                if "failedStep" not in private_run:
+                    physical_receipt.unlink(missing_ok=True)
+                    command_results.append({"name": "reset-physical-receipt", "exitCode": 0})
+                if "failedStep" not in private_run:
+                    physical_command_code, _stdout, _stderr = run_private_step(
+                        "run-physical",
+                        ["bash", str(physical_script)],
+                        command_cwd,
+                        env=private_command_env,
+                    )
+                    validate_physical_name, validate_physical_command, validate_physical_cwd = physical_steps[2]
+                    validate_physical_code, _stdout, _stderr = run_private_step(
+                        validate_physical_name,
+                        validate_physical_command,
+                        validate_physical_cwd,
+                    )
+                    if validate_physical_code != 0:
+                        private_run["failedStep"] = "validate-physical-receipt"
             if "failedStep" not in private_run:
                 physical_receipt_data = json.loads(physical_receipt.read_text(encoding="utf-8"))
                 private_run["physicalReceiptValidated"] = True
                 private_run["physicalSucceeded"] = physical_receipt_data.get("result") == "succeeded"
                 private_run["receiptClasses"] = ["ios-device-lab-health/v1", "ios-physical-device/v1"]
+                if not private_run["physicalSucceeded"]:
+                    private_run["failedStep"] = "assert-physical-succeeded"
+                elif physical_command_code != 0:
+                    private_run["failedStep"] = "run-physical"
             private_run["commandCwd"] = args.command_cwd
             private_run["workPersisted"] = work_persisted
 
@@ -3296,7 +3372,7 @@ def command_prove_ios_physical_adopter(args: argparse.Namespace) -> int:
             "errors": workflow_errors,
             "privateRun": private_run,
             "commands": command_results,
-            "physical_device_actions": bool(args.run_private),
+            "physical_device_actions": private_actions,
         }
         if args.json:
             emit_json(payload)

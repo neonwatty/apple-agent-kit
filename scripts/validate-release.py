@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -2552,6 +2553,236 @@ def check_cli() -> None:
     )
     if private_without_approval.returncode == 0:
         fail("iOS physical adopter proof must require approval ref before private execution")
+    workflow_gate_script = (
+        "import argparse, importlib.util, pathlib, sys\n"
+        "spec = importlib.util.spec_from_file_location('aak', pathlib.Path('scripts/aak.py').resolve())\n"
+        "aak = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(aak)\n"
+        "def fail_workflow(*_args, **_kwargs):\n"
+        "    return ({'forcedWorkflowProof': False}, ['forced workflow proof failure'])\n"
+        "aak.assert_ios_physical_lab_health_preflight_workflow = fail_workflow\n"
+        "args = argparse.Namespace(\n"
+        "    adapter='templates/adapter.example.json', repo='.', mode='readiness', output=None,\n"
+        "    force=False, run_private=True, approval_ref='example-approval-001', work_dir=None,\n"
+        "    command_cwd='work', json=True,\n"
+        ")\n"
+        "raise SystemExit(aak.command_prove_ios_physical_adopter(args))\n"
+    )
+    workflow_gate = subprocess.run(
+        ["python3", "-c", workflow_gate_script],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if workflow_gate.returncode == 0:
+        fail("iOS physical adopter proof must fail when rendered workflow proof fails")
+    workflow_gate_payload = json.loads(workflow_gate.stdout)
+    if workflow_gate_payload.get("physical_device_actions") is not False:
+        fail("iOS physical adopter proof must not take private actions after workflow proof failure")
+    if workflow_gate_payload.get("commands"):
+        fail("iOS physical adopter proof must not run private commands after workflow proof failure")
+    if workflow_gate_payload.get("privateRun", {}).get("failedStep") != "workflow-proof":
+        fail("iOS physical adopter proof must report workflow-proof before private execution")
+    with tempfile.TemporaryDirectory(prefix="aak-adopter-stale-") as stale_dir:
+        stale_root = Path(stale_dir)
+        noop_command = stale_root / "noop.py"
+        noop_command.write_text("raise SystemExit(0)\n", encoding="utf-8")
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["labHealthCommand"] = f"python3 {noop_command}"
+        modified["physicalDevice"]["readinessCommand"] = f"python3 {noop_command}"
+        modified["physicalDevice"]["receiptPath"] = "artifacts/ios-physical-device/ios-physical-device.receipt.json"
+        modified["physicalDevice"]["labHealthReceiptPath"] = "artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json"
+        modified["physicalDevice"]["privateEnv"] = {}
+        stale_adapter = stale_root / "adapter.json"
+        stale_adapter.write_text(json.dumps(modified), encoding="utf-8")
+        lab_receipt_path = stale_root / modified["physicalDevice"]["labHealthReceiptPath"]
+        lab_receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        lab_receipt = load_json("templates/ios-device-lab-health.receipt.example.json")
+        lab_receipt["approval"]["approvalRef"] = "example-approval-001"
+        lab_receipt_path.write_text(json.dumps(lab_receipt), encoding="utf-8")
+        physical_receipt_path = stale_root / modified["physicalDevice"]["receiptPath"]
+        physical_receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact_path = stale_root / "artifacts/ios-physical-device/readiness.log"
+        artifact_path.write_text("stale physical readiness artifact\n", encoding="utf-8")
+        physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
+        physical_receipt["approval"]["approvalRef"] = "example-approval-001"
+        physical_receipt["evidence"]["artifacts"][0]["path"] = "artifacts/ios-physical-device/readiness.log"
+        physical_receipt["evidence"]["artifacts"][0]["sha256"] = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+        physical_receipt["evidence"]["artifacts"][0]["sizeBytes"] = artifact_path.stat().st_size
+        physical_receipt_path.write_text(json.dumps(physical_receipt), encoding="utf-8")
+        stale_proof = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "prove-ios-physical-adopter",
+                "--adapter",
+                str(stale_adapter),
+                "--repo",
+                ".",
+                "--run-private",
+                "--approval-ref",
+                "example-approval-001",
+                "--work-dir",
+                str(stale_root),
+                "--command-cwd",
+                "work",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if stale_proof.returncode == 0:
+        fail("iOS physical adopter proof must not validate stale receipts when private commands do not write fresh receipts")
+    stale_payload = json.loads(stale_proof.stdout)
+    if stale_payload.get("privateRun", {}).get("failedStep") != "validate-lab-receipt":
+        fail("iOS physical adopter proof stale receipt regression should fail at lab receipt validation")
+    with tempfile.TemporaryDirectory(prefix="aak-adopter-failed-lab-") as failed_lab_dir:
+        failed_lab_root = Path(failed_lab_dir)
+        failed_lab_receipt = load_json("templates/ios-device-lab-health.receipt.example.json")
+        failed_lab_receipt["result"] = "failed"
+        failed_lab_receipt["approval"]["approvalRef"] = "example-approval-001"
+        failed_lab_receipt["commands"][0]["exitCode"] = 1
+        failed_lab_receipt["commands"][0]["result"] = "failed"
+        failed_lab_command = failed_lab_root / "failed_lab.py"
+        failed_lab_command.write_text(
+            "import json\n"
+            "from pathlib import Path\n"
+            f"receipt = json.loads({json.dumps(json.dumps(failed_lab_receipt))})\n"
+            "path = Path('artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json')\n"
+            "path.parent.mkdir(parents=True, exist_ok=True)\n"
+            "path.write_text(json.dumps(receipt), encoding='utf-8')\n"
+            "raise SystemExit(1)\n",
+            encoding="utf-8",
+        )
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["labHealthCommand"] = f"python3 {failed_lab_command}"
+        modified["physicalDevice"]["readinessCommand"] = f"python3 {noop_command}"
+        modified["physicalDevice"]["privateEnv"] = {}
+        failed_lab_adapter = failed_lab_root / "adapter.json"
+        failed_lab_adapter.write_text(json.dumps(modified), encoding="utf-8")
+        failed_lab_proof = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "prove-ios-physical-adopter",
+                "--adapter",
+                str(failed_lab_adapter),
+                "--repo",
+                ".",
+                "--run-private",
+                "--approval-ref",
+                "example-approval-001",
+                "--work-dir",
+                str(failed_lab_root),
+                "--command-cwd",
+                "work",
+                "--json",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if failed_lab_proof.returncode == 0:
+        fail("iOS physical adopter proof must fail when lab command writes a failed receipt")
+    failed_lab_payload = json.loads(failed_lab_proof.stdout)
+    failed_lab_commands = {item.get("name"): item.get("exitCode") for item in failed_lab_payload.get("commands", [])}
+    if failed_lab_commands.get("run-lab") != 1 or failed_lab_commands.get("validate-lab-receipt") != 0:
+        fail("iOS physical adopter proof must validate lab receipts after failed lab commands")
+    if failed_lab_payload.get("privateRun", {}).get("failedStep") != "assert-lab-succeeded":
+        fail("iOS physical adopter proof failed lab receipt should fail at lab success assertion")
+    with tempfile.TemporaryDirectory(prefix="aak-adopter-failed-physical-") as failed_physical_dir:
+        failed_physical_root = Path(failed_physical_dir)
+        lab_success_receipt = load_json("templates/ios-device-lab-health.receipt.example.json")
+        lab_success_receipt["approval"]["approvalRef"] = "example-approval-001"
+        lab_success_command = failed_physical_root / "lab_success.py"
+        lab_success_command.write_text(
+            "import json, os\n"
+            "from pathlib import Path\n"
+            "if os.environ.get('LOCAL_PRIVATE_PROOF') != 'expected':\n"
+            "    raise SystemExit(81)\n"
+            f"receipt = json.loads({json.dumps(json.dumps(lab_success_receipt))})\n"
+            "path = Path('artifacts/ios-device-lab-health/ios-device-lab-health.receipt.json')\n"
+            "path.parent.mkdir(parents=True, exist_ok=True)\n"
+            "path.write_text(json.dumps(receipt), encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        physical_artifact_text = "failed physical readiness artifact\n"
+        failed_physical_receipt = load_json("templates/ios-physical-device.receipt.example.json")
+        failed_physical_receipt["result"] = "failed"
+        failed_physical_receipt["approval"]["approvalRef"] = "example-approval-001"
+        failed_physical_receipt["commands"][0]["exitCode"] = 1
+        failed_physical_receipt["commands"][0]["result"] = "failed"
+        failed_physical_receipt["evidence"]["artifacts"][0]["path"] = "artifacts/ios-physical-device/readiness.log"
+        failed_physical_receipt["evidence"]["artifacts"][0]["sha256"] = hashlib.sha256(
+            physical_artifact_text.encode("utf-8")
+        ).hexdigest()
+        failed_physical_receipt["evidence"]["artifacts"][0]["sizeBytes"] = len(physical_artifact_text.encode("utf-8"))
+        failed_physical_command = failed_physical_root / "failed_physical.py"
+        failed_physical_command.write_text(
+            "import json, os\n"
+            "from pathlib import Path\n"
+            "if os.environ.get('LOCAL_PRIVATE_PROOF') != 'expected':\n"
+            "    raise SystemExit(82)\n"
+            f"receipt = json.loads({json.dumps(json.dumps(failed_physical_receipt))})\n"
+            f"artifact_text = {physical_artifact_text!r}\n"
+            "artifact = Path('artifacts/ios-physical-device/readiness.log')\n"
+            "artifact.parent.mkdir(parents=True, exist_ok=True)\n"
+            "artifact.write_text(artifact_text, encoding='utf-8')\n"
+            "path = Path('artifacts/ios-physical-device/ios-physical-device.receipt.json')\n"
+            "path.write_text(json.dumps(receipt), encoding='utf-8')\n"
+            "raise SystemExit(1)\n",
+            encoding="utf-8",
+        )
+        modified = load_json("templates/adapter.example.json")
+        modified["physicalDevice"]["labHealthCommand"] = f"python3 {lab_success_command}"
+        modified["physicalDevice"]["readinessCommand"] = f"python3 {failed_physical_command}"
+        modified["physicalDevice"]["privateEnv"] = {
+            "LOCAL_PRIVATE_PROOF": "${{ secrets.LOCAL_PRIVATE_PROOF_VALUE }}"
+        }
+        failed_physical_adapter = failed_physical_root / "adapter.json"
+        failed_physical_adapter.write_text(json.dumps(modified), encoding="utf-8")
+        failed_physical_env = os.environ.copy()
+        failed_physical_env["LOCAL_PRIVATE_PROOF_VALUE"] = "expected"
+        failed_physical_proof = subprocess.run(
+            [
+                "python3",
+                "scripts/aak.py",
+                "prove-ios-physical-adopter",
+                "--adapter",
+                str(failed_physical_adapter),
+                "--repo",
+                ".",
+                "--run-private",
+                "--approval-ref",
+                "example-approval-001",
+                "--work-dir",
+                str(failed_physical_root),
+                "--command-cwd",
+                "work",
+                "--json",
+            ],
+            cwd=ROOT,
+            env=failed_physical_env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    if failed_physical_proof.returncode == 0:
+        fail("iOS physical adopter proof must fail when physical command writes a failed receipt")
+    failed_physical_payload = json.loads(failed_physical_proof.stdout)
+    failed_physical_commands = {
+        item.get("name"): item.get("exitCode") for item in failed_physical_payload.get("commands", [])
+    }
+    if failed_physical_commands.get("run-lab") != 0 or failed_physical_commands.get("run-physical") != 1:
+        fail("iOS physical adopter proof must pass adapter private env to local private commands")
+    if failed_physical_commands.get("validate-physical-receipt") != 0:
+        fail("iOS physical adopter proof must validate physical receipts after failed physical commands")
+    if failed_physical_payload.get("privateRun", {}).get("failedStep") != "assert-physical-succeeded":
+        fail("iOS physical adopter proof failed physical receipt should fail at physical success assertion")
     run(["python3", "skills/codex-pr-closeout-review/scripts/codex-pr-review", "--self-test"])
     with tempfile.TemporaryDirectory(prefix="aak-release-render-") as output:
         completed = run(
