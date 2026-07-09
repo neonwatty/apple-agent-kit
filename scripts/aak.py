@@ -288,6 +288,19 @@ def validate_private_env(value: Any, errors: list[str], path: str) -> dict[str, 
     return private_env
 
 
+def render_shell_env_exports(private_env: dict[str, str]) -> list[str]:
+    lines: list[str] = []
+    for key in sorted(private_env):
+        lines.extend([
+            f"if [ -z \"${{{key}+x}}\" ]; then",
+            f"  export {key}={shlex.quote(private_env[key])}",
+            "else",
+            f"  export {key}",
+            "fi",
+        ])
+    return lines
+
+
 def validate_device_test(adapter: dict[str, Any], errors: list[str]) -> None:
     device_test = adapter.get("deviceTest")
     if device_test is None:
@@ -2435,6 +2448,7 @@ def build_ios_device_lab_health_plan(adapter: dict[str, Any]) -> tuple[dict[str,
     elif receipt_path:
         reject_unsafe_relative_path(receipt_path, "adapter.physicalDevice.labHealthReceiptPath", errors)
 
+    private_env = validate_private_env(physical.get("privateEnv") or {}, errors, "adapter.physicalDevice.privateEnv")
     return (
         {
             "platform": "ios",
@@ -2444,6 +2458,7 @@ def build_ios_device_lab_health_plan(adapter: dict[str, Any]) -> tuple[dict[str,
             "physicalDeviceName": device_name,
             "receiptPath": receipt_path,
             "artifactPaths": [receipt_path] if receipt_path else [],
+            "privateEnv": private_env,
             "physical_device_actions": True,
         },
         errors,
@@ -2587,6 +2602,7 @@ def command_prepare_ios_physical_device(args: argparse.Namespace) -> int:
         f"export AAK_PHYSICAL_BUNDLE_ID={shlex.quote(str(plan['bundleIdentifier']))}",
         f"export AAK_PHYSICAL_RECEIPT_PATH={shlex.quote(str(plan['receiptPath']))}",
         f"export AAK_PHYSICAL_APPROVAL_REF={shlex.quote(args.approval_ref)}",
+        *render_shell_env_exports(plan.get("privateEnv") or {}),
         str(plan["command"]),
         "",
     ]
@@ -2654,6 +2670,7 @@ def command_prepare_ios_device_lab_health(args: argparse.Namespace) -> int:
         f"export AAK_LAB_HEALTH_DEVICE_NAME={shlex.quote(str(plan['physicalDeviceName']))}",
         f"export AAK_LAB_HEALTH_RECEIPT_PATH={shlex.quote(str(plan['receiptPath']))}",
         f"export AAK_LAB_HEALTH_APPROVAL_REF={shlex.quote(args.approval_ref)}",
+        *render_shell_env_exports(plan.get("privateEnv") or {}),
         str(plan["command"]),
         "",
     ]

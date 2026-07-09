@@ -391,6 +391,7 @@ def check_cli() -> None:
     physical_receipt_schema = load_json("schemas/ios-physical-device.receipt.schema.json")
     lab_health_schema = load_json("schemas/ios-device-lab-health.receipt.schema.json")
     with tempfile.TemporaryDirectory(prefix="aak-physical-prepare-") as physical_output:
+        physical_script = Path(physical_output) / "ios-physical-device.sh"
         run([
             "python3",
             "scripts/aak.py",
@@ -398,7 +399,7 @@ def check_cli() -> None:
             "--adapter",
             "templates/adapter.example.json",
             "--script",
-            str(Path(physical_output) / "ios-physical-device.sh"),
+            str(physical_script),
             "--approval",
             "ios-physical-device",
             "--approval-ref",
@@ -407,6 +408,9 @@ def check_cli() -> None:
             "readiness",
             "--json",
         ])
+        physical_script_text = physical_script.read_text(encoding="utf-8")
+        if "export EXAMPLE_SIGNING_TEAM=" not in physical_script_text:
+            fail("iOS physical-device preparation must export adapter-declared private env")
     with tempfile.TemporaryDirectory(prefix="aak-physical-interaction-prepare-") as interaction_output:
         run([
             "python3",
@@ -649,6 +653,8 @@ def check_cli() -> None:
         lab_health_script_text = lab_health_script.read_text(encoding="utf-8")
         if "AAK_LAB_HEALTH_DEVICE_NAME=" not in lab_health_script_text:
             fail("iOS device-lab health preparation must export the approved physical device name")
+        if "export EXAMPLE_SIGNING_TEAM=" not in lab_health_script_text:
+            fail("iOS device-lab health preparation must export adapter-declared private env")
     run([
         "python3",
         "scripts/aak.py",
